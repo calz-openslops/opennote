@@ -1,7 +1,7 @@
 import { getDesktopRuntimeInfo, invokeDesktop, isTauriDesktop } from './platform';
 
 export const APP_VERSION = '0.0.5';
-export const GITHUB_REPO = 'Sudo-Chamroeun/opennote';
+export const GITHUB_REPO = 'calz-openslops/opennote';
 export const RELEASES_PAGE_URL = `https://github.com/${GITHUB_REPO}/releases`;
 export const LATEST_RELEASE_API_URL = `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`;
 

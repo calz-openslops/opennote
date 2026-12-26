@@ -1,6 +1,6 @@
 services:
   opennote:
-    image: ghcr.io/sudo-chamroeun/opennote:${OPENNOTE_TAG:-latest}
+    image: ghcr.io/calz-openslops/opennote:${OPENNOTE_TAG:-latest}
     container_name: opennote-vault
     restart: unless-stopped
     ports:

@@ -12,7 +12,7 @@ WORKDIR /app
 
 LABEL org.opencontainers.image.title="opennote" \
       org.opencontainers.image.version="0.0.5" \
-      org.opencontainers.image.source="https://github.com/Sudo-Chamroeun/opennote" \
+      org.opencontainers.image.source="https://github.com/calz-openslops/opennote" \
       org.opencontainers.image.description="Self-hosted opennote central sync, auth, MCP, and web server"
 
 ENV NODE_ENV=production

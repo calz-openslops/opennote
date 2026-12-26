@@ -22,22 +22,22 @@ test('pickPlatformAssets selects .exe first on Windows and .AppImage first on Li
     classifyReleaseAsset({
       name: 'opennote_0.0.6_amd64.deb',
       size: 12_000_000,
-      browser_download_url: 'https://github.com/Sudo-Chamroeun/opennote/releases/download/v0.0.6/opennote_0.0.6_amd64.deb',
+      browser_download_url: 'https://github.com/calz-openslops/opennote/releases/download/v0.0.6/opennote_0.0.6_amd64.deb',
     }),
     classifyReleaseAsset({
       name: 'opennote_0.0.6_x64_en-US.msi',
       size: 14_000_000,
-      browser_download_url: 'https://github.com/Sudo-Chamroeun/opennote/releases/download/v0.0.6/opennote_0.0.6_x64_en-US.msi',
+      browser_download_url: 'https://github.com/calz-openslops/opennote/releases/download/v0.0.6/opennote_0.0.6_x64_en-US.msi',
     }),
     classifyReleaseAsset({
       name: 'opennote_0.0.6_x64-setup.exe',
       size: 13_500_000,
-      browser_download_url: 'https://github.com/Sudo-Chamroeun/opennote/releases/download/v0.0.6/opennote_0.0.6_x64-setup.exe',
+      browser_download_url: 'https://github.com/calz-openslops/opennote/releases/download/v0.0.6/opennote_0.0.6_x64-setup.exe',
     }),
     classifyReleaseAsset({
       name: 'opennote_0.0.6_amd64.AppImage',
       size: 15_000_000,
-      browser_download_url: 'https://github.com/Sudo-Chamroeun/opennote/releases/download/v0.0.6/opennote_0.0.6_amd64.AppImage',
+      browser_download_url: 'https://github.com/calz-openslops/opennote/releases/download/v0.0.6/opennote_0.0.6_amd64.AppImage',
     }),
   ];
 

@@ -83,13 +83,13 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           tags: |
-            ghcr.io/sudo-chamroeun/opennote:latest
-            ghcr.io/sudo-chamroeun/opennote:${{ steps.tag.outputs.tag }}
-            ghcr.io/sudo-chamroeun/opennote:${{ steps.tag.outputs.version }}
+            ghcr.io/calz-openslops/opennote:latest
+            ghcr.io/calz-openslops/opennote:${{ steps.tag.outputs.tag }}
+            ghcr.io/calz-openslops/opennote:${{ steps.tag.outputs.version }}
           labels: |
             org.opencontainers.image.title=opennote
             org.opencontainers.image.version=${{ steps.tag.outputs.version }}
-            org.opencontainers.image.source=https://github.com/Sudo-Chamroeun/opennote
+            org.opencontainers.image.source=https://github.com/calz-openslops/opennote
             org.opencontainers.image.description=Self-hosted opennote central sync, auth, MCP, and web server
           cache-from: type=gha
           cache-to: type=gha,mode=max
@@ -231,13 +231,13 @@ jobs:
 
           ### Ready Docker Server Setup (Port \`10083\`)
           \`\`\`bash
-          curl -O https://raw.githubusercontent.com/Sudo-Chamroeun/opennote/main/docker-compose.yml
-          curl -o .env https://raw.githubusercontent.com/Sudo-Chamroeun/opennote/main/.env.example
+          curl -O https://raw.githubusercontent.com/calz-openslops/opennote/main/docker-compose.yml
+          curl -o .env https://raw.githubusercontent.com/calz-openslops/opennote/main/.env.example
           # Edit .env (set JWT_SECRET, ADMIN_PASSWORD, APP_URL / HTTPS_URL)
           docker compose pull && docker compose up -d
           \`\`\`
 
-          Docker image: \`ghcr.io/sudo-chamroeun/opennote:${TAG}\` (and \`:latest\`, \`linux/amd64\` + \`linux/arm64\`).
+          Docker image: \`ghcr.io/calz-openslops/opennote:${TAG}\` (and \`:latest\`, \`linux/amd64\` + \`linux/arm64\`).
           EOF
 
           if gh release view "${TAG}" >/dev/null 2>&1; then

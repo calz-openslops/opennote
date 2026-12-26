@@ -4,7 +4,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const ALLOWED_REPO_PREFIX: &str = "https://github.com/Sudo-Chamroeun/opennote/";
+const ALLOWED_REPO_PREFIX: &str = "https://github.com/calz-openslops/opennote/";
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -197,12 +197,12 @@ mod tests {
     #[test]
     fn validates_official_release_urls_only() {
         assert!(is_allowed_release_url(
-            "https://github.com/Sudo-Chamroeun/opennote/releases/download/v0.0.6/opennote_0.0.6_x64-setup.exe"
+            "https://github.com/calz-openslops/opennote/releases/download/v0.0.6/opennote_0.0.6_x64-setup.exe"
         ));
         assert!(is_allowed_release_url(
             "https://objects.githubusercontent.com/github-production-release-asset-123/test.AppImage"
         ));
-        assert!(!is_allowed_release_url("http://github.com/Sudo-Chamroeun/opennote/releases"));
+        assert!(!is_allowed_release_url("http://github.com/calz-openslops/opennote/releases"));
         assert!(!is_allowed_release_url("https://evil.example.com/opennote.exe"));
     }
 
