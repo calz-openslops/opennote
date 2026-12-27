@@ -11,7 +11,7 @@ FROM node:22-alpine AS runner
 WORKDIR /app
 
 LABEL org.opencontainers.image.title="opennote" \
-      org.opencontainers.image.version="0.0.5" \
+      org.opencontainers.image.version="0.0.6" \
       org.opencontainers.image.source="https://github.com/calz-openslops/opennote" \
       org.opencontainers.image.description="Self-hosted opennote central sync, auth, MCP, and web server"
 

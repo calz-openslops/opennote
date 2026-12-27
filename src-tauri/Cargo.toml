@@ -1,6 +1,6 @@
 [package]
 name = "opennote-desktop"
-version = "0.0.5"
+version = "0.0.6"
 description = "opennote desktop app (Linux & Windows) — local-first encrypted Markdown notes & concept diagrams with self-hosted Docker sync"
 authors = ["calz"]
 edition = "2021"

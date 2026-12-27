@@ -4,10 +4,12 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>opennote</title>
-    <link rel="icon" href="/favicon.ico" sizes="any" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link id="opennote-favicon" rel="icon" type="image/png" sizes="64x64" href="/favicon-dark.png" />
+    <link rel="icon" type="image/png" sizes="64x64" href="/favicon-light.png" media="(prefers-color-scheme: light)" />
+    <link rel="icon" type="image/png" sizes="64x64" href="/favicon-dark.png" media="(prefers-color-scheme: dark)" />
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
-    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="icon" href="/favicon.ico" sizes="any" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/site.webmanifest" />
     <meta name="theme-color" content="#0B132B" />
     <script>
@@ -20,6 +22,8 @@
               document.documentElement.classList.remove('dark');
               var meta = document.querySelector('meta[name="theme-color"]');
               if (meta) meta.setAttribute('content', '#F3F4F4');
+              var fav = document.getElementById('opennote-favicon');
+              if (fav) fav.setAttribute('href', '/favicon-light.png');
               return;
             }
           }

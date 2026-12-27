@@ -167,7 +167,7 @@ export interface EditorSettings {
   fontFamily: EditorFontFamily;
   fontSize: number;
   theme: ThemeMode;
-  viewMode: EditorViewMode;
+  viewMode?: EditorViewMode;
 }
 
 export interface EncryptedEnvelope {

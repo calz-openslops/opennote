@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Release tag to publish (e.g. v0.0.5)'
+        description: 'Release tag to publish (e.g. v0.0.6)'
         required: true
-        default: 'v0.0.5'
+        default: 'v0.0.6'
 
 permissions:
   contents: write
@@ -222,12 +222,21 @@ jobs:
           cat > release-notes.md <<EOF
           ## opennote ${TAG}
 
-          Self-hosted encrypted Markdown & concept-diagramming notes with a fast native **Windows & Linux desktop app (Tauri v2 + local SQLite)**, **real-time Sync Protocol v2 (delta sync + SSE push + conflict copies)**, **Midnight Navy/Teal dark-default theme**, **built-in in-app Update checker**, and a **ready-to-run multi-arch Docker image**.
+          Self-hosted encrypted Markdown & concept-diagramming notes with a fast native **Windows & Linux desktop app (Tauri v2 + local SQLite)**, **real-time Sync Protocol v2 (delta sync + SSE push + conflict copies)**, **Midnight Navy/Teal dark-default theme**, **unified WYSIWYG rich editor with inline Concept Diagrams, Tables, and Code Blocks**, **Node view**, **built-in in-app Update checker**, and a **ready-to-run multi-arch Docker image**.
+
+          ### Highlights in ${TAG}
+          - **Streamlined Distraction-Free UI**: Reorganized settings into compact dropdown menus, added desktop left-sidebar collapse toggle (\`Ctrl+\\\`), kept quick Dark/Light toggle in the header, and removed unused Tags, Import/Export, and Split view chrome.
+          - **Unified WYSIWYG Note Editor**: True live rich text formatting (headings, bold, italic, underline, highlight, inline code, lists, checklists, alignment) without raw HTML/Markdown tags showing while typing.
+          - **Inline Interactive Tables & Code Sections**: Editable inline Table cards and programming Code Block cards (with language selector, line numbers, Tab/Shift+Tab indentation, copy, collapse, and delete) alongside Concept Diagrams — all persisted as standard Markdown.
+          - **New Brand Logos & Icons**: Updated \`opennote.\` main wordmarks (Dark & Light) and \`note.\` shortcut, desktop app, and theme-aware browser tab icons.
+          - **Node View Polish**: Restored **Node** label and added minimal GPU-composited ambient background animation.
+          - **Folder & File Picker Close Button**: Added explicit Close button and \`Esc\` / outside-click dismissal to color & icon pickers.
+          - **Single-Account Email Uniqueness & Vault Key Guard**: Enforced canonical email uniqueness (preventing split accounts across Email+Password and Google Sign-In, including Gmail dot/case variants), added automatic startup deduplication migration, and verified existing account passwords before unlocking via Google OAuth so one email can never split into two vaults.
 
           ### Desktop Downloads
           - **Windows**: Download the \`-setup.exe\` (recommended) or \`.msi\` installer below.
           - **Linux**: Download the \`.AppImage\` (portable) or \`.deb\` (Debian/Ubuntu) package below.
-          - Use the in-app **version button** in the top bar anytime to check for newer releases and update.
+          - Open **Settings → Check for Updates** anytime to check for newer releases and update.
 
           ### Ready Docker Server Setup (Port \`10083\`)
           \`\`\`bash

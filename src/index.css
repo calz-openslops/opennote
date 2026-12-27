@@ -119,3 +119,331 @@
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
+
+/* opennote Unified Rich Text Editor Styles (TipTap / ProseMirror) */
+.opennote-rich-prose {
+  color: var(--text);
+  line-height: 1.72;
+  word-break: break-word;
+}
+
+.opennote-rich-prose > * + * {
+  margin-top: 0.65em;
+}
+
+.opennote-rich-prose p {
+  margin-top: 0;
+  margin-bottom: 0;
+}
+
+.opennote-rich-prose h1 {
+  font-size: 1.75em;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+  color: #1C2541;
+  margin-top: 0.4em;
+  margin-bottom: 0.25em;
+}
+
+.dark .opennote-rich-prose h1 {
+  color: #F3F4F4;
+}
+
+.opennote-rich-prose h2 {
+  font-size: 1.38em;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.015em;
+  color: #1C2541;
+  margin-top: 0.65em;
+  margin-bottom: 0.2em;
+}
+
+.dark .opennote-rich-prose h2 {
+  color: #F3F4F4;
+}
+
+.opennote-rich-prose h3 {
+  font-size: 1.15em;
+  font-weight: 600;
+  line-height: 1.35;
+  color: #3A506B;
+  margin-top: 0.55em;
+}
+
+.dark .opennote-rich-prose h3 {
+  color: #E8ECEE;
+}
+
+.opennote-rich-prose strong {
+  font-weight: 600;
+  color: #1C2541;
+}
+
+.dark .opennote-rich-prose strong {
+  color: #FFFFFF;
+}
+
+.opennote-rich-prose em {
+  font-style: italic;
+}
+
+.opennote-rich-prose u {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1.5px;
+}
+
+.opennote-rich-prose s {
+  text-decoration: line-through;
+  opacity: 0.6;
+}
+
+.opennote-rich-prose mark {
+  padding: 0.08em 0.3em;
+  border-radius: 0.25rem;
+  background-color: rgba(251, 191, 36, 0.38);
+  color: inherit;
+}
+
+.dark .opennote-rich-prose mark {
+  background-color: rgba(251, 191, 36, 0.26);
+  color: #FEF3C7;
+}
+
+.opennote-rich-prose code {
+  font-family: var(--font-mono);
+  font-size: 0.88em;
+  padding: 0.12em 0.38em;
+  border-radius: 0.35rem;
+  background-color: #E8ECEE;
+  color: #1D525B;
+  border: 1px solid #D3DBDF;
+}
+
+.dark .opennote-rich-prose code {
+  background-color: #1C2541;
+  color: #5BC0BE;
+  border-color: #3A506B;
+}
+
+.opennote-rich-prose pre {
+  font-family: var(--font-mono);
+  font-size: 0.86em;
+  line-height: 1.6;
+  padding: 0.85rem 1rem;
+  border-radius: 0.65rem;
+  background-color: #1C2541;
+  color: #F3F4F4;
+  border: 1px solid #3A506B;
+  overflow-x: auto;
+}
+
+.opennote-rich-prose pre code {
+  background: transparent;
+  border: none;
+  padding: 0;
+  color: inherit;
+  font-size: inherit;
+}
+
+.opennote-rich-prose blockquote {
+  padding: 0.5rem 0.9rem;
+  border-left: 3px solid #5BC0BE;
+  background-color: rgba(91, 192, 190, 0.08);
+  border-radius: 0 0.5rem 0.5rem 0;
+  color: #465D78;
+}
+
+.dark .opennote-rich-prose blockquote {
+  background-color: rgba(28, 37, 65, 0.65);
+  color: #B8C5D0;
+}
+
+.opennote-rich-prose ul:not([data-type="taskList"]) {
+  list-style-type: disc;
+  padding-left: 1.5rem;
+}
+
+.opennote-rich-prose ol {
+  list-style-type: decimal;
+  padding-left: 1.5rem;
+}
+
+.opennote-rich-prose li {
+  margin-top: 0.2em;
+  margin-bottom: 0.2em;
+}
+
+.opennote-rich-prose li > p {
+  margin: 0;
+}
+
+/* Interactive Checklists */
+.opennote-rich-prose ul[data-type="taskList"] {
+  list-style: none;
+  padding-left: 0.15rem;
+}
+
+.opennote-rich-prose ul[data-type="taskList"] li[data-type="taskItem"] {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  margin-top: 0.3rem;
+  margin-bottom: 0.3rem;
+}
+
+.opennote-rich-prose ul[data-type="taskList"] li[data-type="taskItem"] > label {
+  flex: 0 0 auto;
+  margin-top: 0.28em;
+  user-select: none;
+  cursor: pointer;
+}
+
+.opennote-rich-prose ul[data-type="taskList"] li[data-type="taskItem"] > label input[type="checkbox"] {
+  width: 1rem;
+  height: 1rem;
+  accent-color: #2A8583;
+  cursor: pointer;
+  border-radius: 0.25rem;
+}
+
+.dark .opennote-rich-prose ul[data-type="taskList"] li[data-type="taskItem"] > label input[type="checkbox"] {
+  accent-color: #5BC0BE;
+}
+
+.opennote-rich-prose ul[data-type="taskList"] li[data-type="taskItem"] > div {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.opennote-rich-prose ul[data-type="taskList"] li[data-type="taskItem"][data-checked="true"] > div {
+  text-decoration: line-through;
+  opacity: 0.55;
+}
+
+.opennote-rich-prose hr {
+  border: none;
+  border-top: 1px solid #D3DBDF;
+  margin: 1.25rem 0;
+}
+
+.dark .opennote-rich-prose hr {
+  border-top-color: #263554;
+}
+
+.opennote-rich-prose a {
+  color: #2A8583;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.dark .opennote-rich-prose a {
+  color: #5BC0BE;
+}
+
+/* Ghost placeholder inside empty prose segment */
+.opennote-rich-prose p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left;
+  height: 0;
+  pointer-events: none;
+  color: #8D9FB3;
+  opacity: 0.7;
+}
+
+/* Minimal ambient background animations for Node View */
+@keyframes opennote-node-grid-drift {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(32px, 32px, 0);
+  }
+}
+
+@keyframes opennote-node-orb-a {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 0.7;
+  }
+  50% {
+    transform: translate3d(36px, -24px, 0) scale(1.08);
+    opacity: 1;
+  }
+}
+
+@keyframes opennote-node-orb-b {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 0.65;
+  }
+  50% {
+    transform: translate3d(-32px, 28px, 0) scale(1.06);
+    opacity: 0.95;
+  }
+}
+
+@keyframes opennote-node-orbit-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes opennote-node-core-breathe {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.85;
+  }
+  50% {
+    transform: scale(1.08);
+    opacity: 1;
+  }
+}
+
+.opennote-node-grid {
+  background-image: radial-gradient(circle, rgba(58, 80, 107, 0.22) 1px, transparent 1px);
+  background-size: 32px 32px;
+  animation: opennote-node-grid-drift 28s linear infinite;
+}
+
+.dark .opennote-node-grid {
+  background-image: radial-gradient(circle, rgba(91, 192, 190, 0.16) 1px, transparent 1px);
+}
+
+.opennote-node-orb-a {
+  animation: opennote-node-orb-a 20s ease-in-out infinite;
+}
+
+.opennote-node-orb-b {
+  animation: opennote-node-orb-b 26s ease-in-out infinite;
+}
+
+.opennote-node-orbit-spin {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: opennote-node-orbit-spin 90s linear infinite;
+}
+
+.opennote-node-core-breathe {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: opennote-node-core-breathe 7s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .opennote-node-grid,
+  .opennote-node-orb-a,
+  .opennote-node-orb-b,
+  .opennote-node-orbit-spin,
+  .opennote-node-core-breathe {
+    animation: none !important;
+  }
+}

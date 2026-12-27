@@ -198,13 +198,8 @@ function renderNoteHtml(note: NoteItem): string {
   const blocks = parseMarkdownBlocks(note.content);
   const bodyHtml = blocks.map(renderBlockHtml).join('\n');
 
-  const tagsLine = note.tags.length
-    ? `<div class="note-meta">Tags: ${note.tags.map((t) => `#${escapeHtml(t)}`).join(' · ')}</div>`
-    : '';
-
   return `<article class="note-section">
     <h1 class="note-doc-title">${escapeHtml(note.title || 'Untitled Note')}</h1>
-    ${tagsLine}
     ${bodyHtml}
   </article>`;
 }

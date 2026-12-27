@@ -1,13 +1,14 @@
 import React, {
   forwardRef,
   useCallback,
-  useEffect,
   useImperativeHandle,
   useMemo,
   useRef,
   useState,
 } from 'react';
+import type { Editor } from '@tiptap/react';
 import {
+  ChevronDown,
   ChevronRight,
   Code2,
   Copy,
@@ -15,22 +16,50 @@ import {
   Shapes,
   Trash2,
 } from 'lucide-react';
-import type { ConceptDiagram, EditorViewMode } from '../types';
+import type { ConceptDiagram, ThemeMode } from '../types';
+import { applyTextSegmentEdit, type EditorTextSegment } from '../utils/diagram';
 import {
-  applyTextSegmentEdit,
-  mapGlobalOffsetToSegment,
-  splitMarkdownIntoEditorSegments,
-  type EditorTextSegment,
-} from '../utils/diagram';
+  deleteCodeBlockInMarkdown,
+  replaceCodeBlockInMarkdown,
+} from '../utils/codeBlock';
+import {
+  deleteTableInMarkdown,
+  replaceTableInMarkdown,
+  splitMarkdownIntoUnifiedSegments,
+} from '../utils/table';
+import { ConceptCanvas } from './ConceptCanvas';
+import { InlineCodeCard } from './InlineCodeCard';
+import { InlineTableCard } from './InlineTableCard';
+import {
+  EMPTY_RICH_FORMAT_STATE,
+  RichTextSegment,
+  readEditorFormatState,
+  type RichFormatState,
+} from './RichTextSegment';
 
 export interface SegmentedMarkdownEditorHandle {
   focusGlobalRange: (globalStart: number, globalEnd?: number) => void;
   getGlobalSelection: () => { start: number; end: number };
+  getSelectedPlainText: () => string;
+  toggleHeading: (level: 1 | 2) => void;
+  toggleBold: () => void;
+  toggleItalic: () => void;
+  toggleUnderline: () => void;
+  toggleHighlight: () => void;
+  toggleCode: () => void;
+  toggleBulletList: () => void;
+  toggleOrderedList: () => void;
+  toggleTaskList: () => void;
+  setTextAlign: (align: 'left' | 'center' | 'right') => void;
+  insertText: (text: string) => void;
+  insertBlockMarkdown: (rawBlock: string) => void;
+  undo: () => boolean;
+  redo: () => boolean;
 }
 
 interface SegmentedMarkdownEditorProps {
   content: string;
-  viewMode: EditorViewMode;
+  theme: ThemeMode;
   editorFontClass: string;
   fontSize: number;
   onChangeContent: (
@@ -38,16 +67,17 @@ interface SegmentedMarkdownEditorProps {
     cursorStart: number,
     cursorEnd: number,
   ) => void;
-  onSelectionChange?: (globalStart: number, globalEnd: number) => void;
+  onFormatStateChange?: (state: RichFormatState) => void;
   onUndo: () => void;
   onRedo: () => void;
-  onContextMenuAt: (
-    e: React.MouseEvent<HTMLTextAreaElement>,
-    globalSelStart: number,
-    globalSelEnd: number,
+  onContextMenuRich?: (
+    e: React.MouseEvent,
+    selectedText: string,
+    editor: Editor,
   ) => void;
   onEditDiagram: (diagram: ConceptDiagram) => void;
   onDeleteDiagram: (diagramId: string) => void;
+  onContextMenuDiagram?: (e: React.MouseEvent, diagram: ConceptDiagram) => void;
   onCopyText?: (text: string, notice: string) => void;
 }
 
@@ -58,97 +88,196 @@ export const SegmentedMarkdownEditor = forwardRef<
   (
     {
       content,
-      viewMode,
+      theme,
       editorFontClass,
       fontSize,
       onChangeContent,
-      onSelectionChange,
+      onFormatStateChange,
       onUndo,
       onRedo,
-      onContextMenuAt,
+      onContextMenuRich,
       onEditDiagram,
       onDeleteDiagram,
+      onContextMenuDiagram,
       onCopyText,
     },
     ref,
   ) => {
     const segments = useMemo(
-      () => splitMarkdownIntoEditorSegments(content),
+      () => splitMarkdownIntoUnifiedSegments(content),
       [content],
     );
-    const hasDiagrams = useMemo(
-      () => segments.some((s) => s.type === 'diagram'),
+    const hasEmbeddedBlocks = useMemo(
+      () =>
+        segments.some(
+          (s) => s.type === 'diagram' || s.type === 'table' || s.type === 'code',
+        ),
       [segments],
     );
 
-    const textareaRefs = useRef<Map<string, HTMLTextAreaElement>>(new Map());
-    const lastSelectionRef = useRef<{ start: number; end: number }>({
-      start: 0,
-      end: 0,
-    });
+    const editorsMapRef = useRef<Map<string, Editor>>(new Map());
+    const activeSegmentKeyRef = useRef<string | null>(null);
+    const contentRef = useRef(content);
+    contentRef.current = content;
     const segmentsRef = useRef(segments);
     segmentsRef.current = segments;
 
-    const [expandedDiagramKeys, setExpandedDiagramKeys] = useState<Set<string>>(
+    const [collapsedDiagramKeys, setCollapsedDiagramKeys] = useState<Set<string>>(
+      () => new Set(),
+    );
+    const [codeExpandedKeys, setCodeExpandedKeys] = useState<Set<string>>(
       () => new Set(),
     );
 
-    const resizeTextarea = useCallback((el: HTMLTextAreaElement | null) => {
-      if (!el) return;
-      el.style.height = 'auto';
-      el.style.height = `${Math.max(el.scrollHeight, 28)}px`;
+    const registerEditor = useCallback((key: string, editor: Editor | null) => {
+      if (editor) {
+        editorsMapRef.current.set(key, editor);
+      } else {
+        editorsMapRef.current.delete(key);
+      }
     }, []);
 
-    useEffect(() => {
-      if (!hasDiagrams) return;
-      textareaRefs.current.forEach((el) => resizeTextarea(el));
-    }, [content, fontSize, editorFontClass, viewMode, hasDiagrams, resizeTextarea]);
+    const getActiveEditor = useCallback((): Editor | null => {
+      const currentKey = activeSegmentKeyRef.current;
+      if (currentKey) {
+        const found = editorsMapRef.current.get(currentKey);
+        if (found && !found.isDestroyed) return found;
+      }
+      const textSegs = segmentsRef.current.filter(
+        (s): s is EditorTextSegment => s.type === 'text',
+      );
+      const last = textSegs[textSegs.length - 1];
+      if (last) {
+        const found = editorsMapRef.current.get(last.key);
+        if (found && !found.isDestroyed) return found;
+      }
+      return null;
+    }, []);
+
+    const getActiveTextSegment = useCallback((): EditorTextSegment | null => {
+      const textSegs = segmentsRef.current.filter(
+        (s): s is EditorTextSegment => s.type === 'text',
+      );
+      if (textSegs.length === 0) return null;
+      const currentKey = activeSegmentKeyRef.current;
+      if (currentKey) {
+        const matched = textSegs.find((s) => s.key === currentKey);
+        if (matched) return matched;
+      }
+      return textSegs[textSegs.length - 1];
+    }, []);
+
+    const runOnActiveEditor = useCallback(
+      (fn: (editor: Editor) => void) => {
+        const ed = getActiveEditor();
+        if (!ed) return;
+        fn(ed);
+        onFormatStateChange?.(readEditorFormatState(ed));
+      },
+      [getActiveEditor, onFormatStateChange],
+    );
 
     useImperativeHandle(
       ref,
       () => ({
-        focusGlobalRange: (globalStart: number, globalEnd: number = globalStart) => {
-          lastSelectionRef.current = { start: globalStart, end: globalEnd };
-          const target = mapGlobalOffsetToSegment(
-            segmentsRef.current,
-            globalStart,
-            globalEnd,
-          );
-          if (!target) return;
-          requestAnimationFrame(() => {
-            const el = textareaRefs.current.get(target.segmentKey);
-            if (el) {
-              el.focus();
-              el.setSelectionRange(target.localStart, target.localEnd);
-              resizeTextarea(el);
-            }
-          });
+        focusGlobalRange: () => {
+          const ed = getActiveEditor();
+          ed?.commands.focus();
         },
-        getGlobalSelection: () => lastSelectionRef.current,
+        getGlobalSelection: () => {
+          const seg = getActiveTextSegment();
+          const pos = seg ? seg.displayEnd : contentRef.current.length;
+          return { start: pos, end: pos };
+        },
+        getSelectedPlainText: () => {
+          const ed = getActiveEditor();
+          if (!ed) return '';
+          const { from, to } = ed.state.selection;
+          return from === to ? '' : ed.state.doc.textBetween(from, to, '\n');
+        },
+        toggleHeading: (level) =>
+          runOnActiveEditor((ed) => ed.chain().focus().toggleHeading({ level }).run()),
+        toggleBold: () => runOnActiveEditor((ed) => ed.chain().focus().toggleBold().run()),
+        toggleItalic: () => runOnActiveEditor((ed) => ed.chain().focus().toggleItalic().run()),
+        toggleUnderline: () =>
+          runOnActiveEditor((ed) => ed.chain().focus().toggleUnderline().run()),
+        toggleHighlight: () =>
+          runOnActiveEditor((ed) => ed.chain().focus().toggleHighlight().run()),
+        toggleCode: () => runOnActiveEditor((ed) => ed.chain().focus().toggleCode().run()),
+        toggleBulletList: () =>
+          runOnActiveEditor((ed) => ed.chain().focus().toggleBulletList().run()),
+        toggleOrderedList: () =>
+          runOnActiveEditor((ed) => ed.chain().focus().toggleOrderedList().run()),
+        toggleTaskList: () =>
+          runOnActiveEditor((ed) => ed.chain().focus().toggleTaskList().run()),
+        setTextAlign: (align) =>
+          runOnActiveEditor((ed) => ed.chain().focus().setTextAlign(align).run()),
+        insertText: (text) =>
+          runOnActiveEditor((ed) => ed.chain().focus().insertContent(text).run()),
+        insertBlockMarkdown: (rawBlock) => {
+          const cur = contentRef.current;
+          const seg = getActiveTextSegment();
+          const trimmedBlock = rawBlock.trim();
+          if (!seg) {
+            const next = cur.trim()
+              ? `${cur.trimEnd()}\n\n${trimmedBlock}\n\n`
+              : `${trimmedBlock}\n\n`;
+            onChangeContent(next, next.length, next.length);
+            return;
+          }
+          const insertAt = seg.displayEnd;
+          const before = cur.slice(0, insertAt).replace(/\n+$/, '');
+          const after = cur.slice(insertAt).replace(/^\n+/, '');
+          const next = [before, trimmedBlock, after].filter(Boolean).join('\n\n');
+          const nextPos = before ? before.length + 2 + trimmedBlock.length : trimmedBlock.length;
+          onChangeContent(next, nextPos, nextPos);
+        },
+        undo: () => {
+          const ed = getActiveEditor();
+          if (ed && ed.can().undo()) {
+            ed.chain().focus().undo().run();
+            onFormatStateChange?.(readEditorFormatState(ed));
+            return true;
+          }
+          onUndo();
+          return false;
+        },
+        redo: () => {
+          const ed = getActiveEditor();
+          if (ed && ed.can().redo()) {
+            ed.chain().focus().redo().run();
+            onFormatStateChange?.(readEditorFormatState(ed));
+            return true;
+          }
+          onRedo();
+          return false;
+        },
       }),
-      [resizeTextarea],
+      [
+        getActiveEditor,
+        getActiveTextSegment,
+        onChangeContent,
+        onFormatStateChange,
+        onRedo,
+        onUndo,
+        runOnActiveEditor,
+      ],
     );
 
-    const reportSegmentSelection = (
-      seg: EditorTextSegment,
-      el: HTMLTextAreaElement,
-    ) => {
-      const localStart = el.selectionStart ?? 0;
-      const localEnd = el.selectionEnd ?? localStart;
-      const globalStart = seg.displayStart + localStart;
-      const globalEnd = seg.displayStart + localEnd;
-      lastSelectionRef.current = { start: globalStart, end: globalEnd };
-      onSelectionChange?.(globalStart, globalEnd);
+    const toggleDiagramCollapsed = (key: string) => {
+      setCollapsedDiagramKeys((prev) => {
+        const next = new Set(prev);
+        if (next.has(key)) next.delete(key);
+        else next.add(key);
+        return next;
+      });
     };
 
-    const toggleDiagramDropdown = (key: string) => {
-      setExpandedDiagramKeys((prev) => {
+    const toggleDiagramCode = (key: string) => {
+      setCodeExpandedKeys((prev) => {
         const next = new Set(prev);
-        if (next.has(key)) {
-          next.delete(key);
-        } else {
-          next.add(key);
-        }
+        if (next.has(key)) next.delete(key);
+        else next.add(key);
         return next;
       });
     };
@@ -160,28 +289,38 @@ export const SegmentedMarkdownEditor = forwardRef<
       );
       const lastSeg = textSegs[textSegs.length - 1];
       if (!lastSeg) return;
-      const el = textareaRefs.current.get(lastSeg.key);
-      el?.focus();
+      const ed = editorsMapRef.current.get(lastSeg.key);
+      ed?.commands.focus('end');
     };
+
+    const handleFormatState = useCallback(
+      (state: RichFormatState) => {
+        onFormatStateChange?.(state);
+      },
+      [onFormatStateChange],
+    );
+
+    const handleFocusSegment = useCallback(
+      (key: string, ed: Editor) => {
+        activeSegmentKeyRef.current = key;
+        onFormatStateChange?.(readEditorFormatState(ed));
+      },
+      [onFormatStateChange],
+    );
 
     return (
       <div
         onClick={handleContainerClick}
-        className={`flex-1 flex flex-col min-w-0 min-h-0 overflow-y-auto bg-white dark:bg-slate-950 ${
-          viewMode === 'split'
-            ? 'border-b md:border-b-0 md:border-r border-slate-200 dark:border-slate-800'
-            : ''
-        }`}
+        className="flex-1 flex flex-col min-w-0 min-h-0 overflow-y-auto bg-white dark:bg-slate-950"
       >
         <div
           onClick={handleContainerClick}
-          className={`flex-1 flex flex-col w-full mx-auto p-6 2xl:px-10 ${
-            viewMode === 'edit' ? 'max-w-4xl' : 'max-w-3xl 2xl:max-w-4xl'
-          }`}
+          className="flex-1 flex flex-col w-full mx-auto max-w-4xl p-6 2xl:px-10 gap-1"
         >
           {segments.map((seg, idx) => {
             if (seg.type === 'diagram') {
-              const isExpanded = expandedDiagramKeys.has(seg.key);
+              const isCollapsed = collapsedDiagramKeys.has(seg.key);
+              const isCodeOpen = codeExpandedKeys.has(seg.key);
               const title = seg.diagram.title || 'Concept Diagram';
               const shapeCount = seg.diagram.nodes.length;
               const edgeCount = seg.diagram.edges.length;
@@ -190,21 +329,21 @@ export const SegmentedMarkdownEditor = forwardRef<
                 <div
                   key={seg.key}
                   data-testid={`editor-diagram-dropdown-${seg.diagramIndex}`}
-                  className="my-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-900/80 overflow-hidden shrink-0"
+                  className="my-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 overflow-hidden shrink-0"
                 >
-                  <div className="flex items-center justify-between gap-2 px-3 py-2">
+                  <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-slate-200/70 dark:border-slate-800/80">
                     <button
                       type="button"
-                      onClick={() => toggleDiagramDropdown(seg.key)}
-                      aria-expanded={isExpanded}
-                      aria-label={`Toggle Diagram ${seg.diagramIndex} (${title}) code`}
+                      onClick={() => toggleDiagramCollapsed(seg.key)}
+                      aria-expanded={!isCollapsed}
+                      aria-label={`Toggle Diagram ${seg.diagramIndex} (${title}) preview`}
                       className="flex-1 min-w-0 flex items-center gap-2 text-left text-xs font-medium text-slate-800 dark:text-slate-100 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors"
                     >
-                      <ChevronRight
-                        className={`w-4 h-4 shrink-0 text-slate-500 transition-transform ${
-                          isExpanded ? 'rotate-90 text-indigo-600 dark:text-indigo-400' : ''
-                        }`}
-                      />
+                      {isCollapsed ? (
+                        <ChevronRight className="w-4 h-4 shrink-0 text-slate-500" />
+                      ) : (
+                        <ChevronDown className="w-4 h-4 shrink-0 text-indigo-600 dark:text-indigo-400" />
+                      )}
                       <Shapes className="w-3.5 h-3.5 shrink-0 text-indigo-600 dark:text-indigo-400" />
                       <span className="font-semibold whitespace-nowrap shrink-0">
                         Diagram {seg.diagramIndex}
@@ -219,6 +358,20 @@ export const SegmentedMarkdownEditor = forwardRef<
                     </button>
 
                     <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => toggleDiagramCode(seg.key)}
+                        aria-expanded={isCodeOpen}
+                        title="Toggle diagram JSON block"
+                        className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium transition-colors ${
+                          isCodeOpen
+                            ? 'bg-slate-200 dark:bg-slate-800 text-slate-900 dark:text-white'
+                            : 'text-slate-500 dark:text-slate-400 hover:bg-slate-200/70 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        <Code2 className="w-3 h-3" />
+                        <span className="hidden sm:inline">Code</span>
+                      </button>
                       <button
                         type="button"
                         onClick={() => onEditDiagram(seg.diagram)}
@@ -240,7 +393,32 @@ export const SegmentedMarkdownEditor = forwardRef<
                     </div>
                   </div>
 
-                  {isExpanded && (
+                  {!isCollapsed && (
+                    <div
+                      onDoubleClick={() => onEditDiagram(seg.diagram)}
+                      className="bg-white dark:bg-slate-950"
+                    >
+                      <ConceptCanvas
+                        diagram={seg.diagram}
+                        theme={theme}
+                        readOnly
+                        height={320}
+                        onRequestEdit={() => onEditDiagram(seg.diagram)}
+                        onRequestDelete={() => onDeleteDiagram(seg.diagram.id)}
+                        onContextMenu={
+                          onContextMenuDiagram
+                            ? (e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                onContextMenuDiagram(e, seg.diagram);
+                              }
+                            : undefined
+                        }
+                      />
+                    </div>
+                  )}
+
+                  {isCodeOpen && (
                     <div className="border-t border-slate-200 dark:border-slate-800 bg-slate-950 text-slate-200">
                       <div className="flex items-center justify-between px-3 py-1.5 border-b border-slate-800 text-[11px] text-slate-400">
                         <span className="inline-flex items-center gap-1.5">
@@ -275,96 +453,98 @@ export const SegmentedMarkdownEditor = forwardRef<
               );
             }
 
-            const isOnlySegment = !hasDiagrams;
+            if (seg.type === 'table') {
+              return (
+                <InlineTableCard
+                  key={seg.key}
+                  segment={seg}
+                  onChangeTable={(nextTable) => {
+                    const nextContent = replaceTableInMarkdown(content, seg, nextTable);
+                    onChangeContent(nextContent, seg.rawStart, seg.rawStart);
+                  }}
+                  onDeleteTable={() => {
+                    const nextContent = deleteTableInMarkdown(content, seg);
+                    const nextCursor = Math.min(seg.rawStart, nextContent.length);
+                    onChangeContent(nextContent, nextCursor, nextCursor);
+                  }}
+                  onCopyText={onCopyText}
+                />
+              );
+            }
+
+            if (seg.type === 'code') {
+              return (
+                <InlineCodeCard
+                  key={seg.key}
+                  segment={seg}
+                  onChangeCode={(nextLanguage, nextCode) => {
+                    const nextContent = replaceCodeBlockInMarkdown(
+                      contentRef.current,
+                      seg,
+                      nextLanguage,
+                      nextCode,
+                    );
+                    onChangeContent(nextContent, seg.rawStart, seg.rawStart);
+                  }}
+                  onDeleteCode={() => {
+                    const nextContent = deleteCodeBlockInMarkdown(
+                      contentRef.current,
+                      seg,
+                    );
+                    const nextCursor = Math.min(seg.rawStart, nextContent.length);
+                    onChangeContent(nextContent, nextCursor, nextCursor);
+                  }}
+                  onCopyText={onCopyText}
+                />
+              );
+            }
+
+            const isOnlySegment = !hasEmbeddedBlocks;
             const isLastSegment = idx === segments.length - 1;
+            const minHeightClass = isOnlySegment
+              ? 'min-h-[380px]'
+              : isLastSegment
+                ? 'min-h-[140px]'
+                : 'min-h-[28px]';
+            const placeholder = isOnlySegment
+              ? 'Start typing your note...'
+              : isLastSegment
+                ? 'Continue writing here...'
+                : '';
 
             return (
-              <textarea
+              <RichTextSegment
                 key={seg.key}
-                ref={(el) => {
-                  if (el) {
-                    textareaRefs.current.set(seg.key, el);
-                    if (!isOnlySegment) {
-                      resizeTextarea(el);
-                    }
-                  } else {
-                    textareaRefs.current.delete(seg.key);
-                  }
-                }}
-                aria-label={
-                  isOnlySegment
-                    ? 'Markdown editor'
-                    : isLastSegment
-                      ? 'Continue writing Markdown below diagram'
-                      : `Markdown prose section ${idx + 1}`
-                }
-                spellCheck={false}
-                rows={isOnlySegment ? undefined : isLastSegment ? 4 : 1}
-                value={seg.text}
-                onFocus={(e) => reportSegmentSelection(seg, e.currentTarget)}
-                onClick={(e) => reportSegmentSelection(seg, e.currentTarget)}
-                onSelect={(e) => reportSegmentSelection(seg, e.currentTarget)}
-                onContextMenu={(e) => {
-                  const el = e.currentTarget;
-                  const localStart = el.selectionStart ?? 0;
-                  const localEnd = el.selectionEnd ?? localStart;
-                  const globalStart = seg.displayStart + localStart;
-                  const globalEnd = seg.displayStart + localEnd;
-                  lastSelectionRef.current = { start: globalStart, end: globalEnd };
-                  onContextMenuAt(e, globalStart, globalEnd);
-                }}
-                onKeyDown={(e) => {
-                  if ((e.ctrlKey || e.metaKey) && !e.altKey) {
-                    const key = e.key.toLowerCase();
-                    if (key === 'z' && !e.shiftKey) {
-                      e.preventDefault();
-                      onUndo();
-                    } else if ((key === 'z' && e.shiftKey) || (key === 'y' && !e.shiftKey)) {
-                      e.preventDefault();
-                      onRedo();
-                    }
-                  }
-                }}
-                onChange={(e) => {
-                  const el = e.currentTarget;
-                  const nextText = el.value;
-                  const localSelStart = el.selectionStart ?? nextText.length;
-                  const localSelEnd = el.selectionEnd ?? localSelStart;
+                segmentKey={seg.key}
+                markdown={seg.text}
+                placeholder={placeholder}
+                editorFontClass={editorFontClass}
+                fontSize={fontSize}
+                minHeightClass={minHeightClass}
+                onRegisterEditor={registerEditor}
+                onFocusSegment={handleFocusSegment}
+                onFormatStateChange={handleFormatState}
+                onChangeMarkdown={(nextSegmentMd) => {
                   const result = applyTextSegmentEdit(
-                    content,
+                    contentRef.current,
                     seg,
-                    nextText,
-                    localSelStart,
-                    localSelEnd,
+                    nextSegmentMd,
+                    nextSegmentMd.length,
+                    nextSegmentMd.length,
                   );
-                  lastSelectionRef.current = {
-                    start: result.globalSelStart,
-                    end: result.globalSelEnd,
-                  };
-                  if (!isOnlySegment) {
-                    resizeTextarea(el);
-                  }
                   onChangeContent(
                     result.content,
                     result.globalSelStart,
                     result.globalSelEnd,
                   );
                 }}
-                placeholder={
-                  isOnlySegment
-                    ? 'Write Markdown here... Right-click for copy, paste, formatting & diagram actions.'
-                    : isLastSegment
-                      ? 'Continue text here...'
-                      : 'Write Markdown here...'
-                }
-                className={`w-full resize-none bg-transparent text-slate-800 dark:text-slate-200 leading-[1.7] outline-none ${
-                  isOnlySegment
-                    ? 'flex-1 h-full min-h-[360px]'
-                    : isLastSegment
-                      ? 'flex-1 min-h-[140px] overflow-hidden'
-                      : 'overflow-hidden'
-                } ${editorFontClass}`}
-                style={{ fontSize: `${fontSize}px` }}
+                onContextMenuSegment={(e, ed) => {
+                  if (!onContextMenuRich) return;
+                  const { from, to } = ed.state.selection;
+                  const selectedText =
+                    from === to ? '' : ed.state.doc.textBetween(from, to, '\n');
+                  onContextMenuRich(e, selectedText, ed);
+                }}
               />
             );
           })}
@@ -375,3 +555,4 @@ export const SegmentedMarkdownEditor = forwardRef<
 );
 
 SegmentedMarkdownEditor.displayName = 'SegmentedMarkdownEditor';
+export { EMPTY_RICH_FORMAT_STATE, type RichFormatState };

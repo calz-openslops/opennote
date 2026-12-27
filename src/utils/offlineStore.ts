@@ -269,7 +269,6 @@ export function loadEditorSettings(): EditorSettings {
     fontFamily: 'sans',
     fontSize: 15,
     theme: 'dark',
-    viewMode: 'split',
   };
 }
 

@@ -15,7 +15,6 @@ import {
 } from 'lucide-react';
 import type {
   ConceptDiagram,
-  EditorViewMode,
   FolderItem,
   NoteItem,
   PublicSharePayload,
@@ -51,7 +50,6 @@ export const SharedView: React.FC<SharedViewProps> = ({ token, theme, onToggleTh
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [activeNoteId, setActiveNoteId] = useState<string | null>(null);
-  const [viewMode, setViewMode] = useState<EditorViewMode>('split');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [expandedFolders, setExpandedFolders] = useState<Record<string, boolean>>({});
   const [saving, setSaving] = useState(false);
@@ -437,32 +435,14 @@ export const SharedView: React.FC<SharedViewProps> = ({ token, theme, onToggleTh
 
           <div className="flex items-center gap-2 shrink-0">
             {isWritable && activeNote && (
-              <>
-                <button
-                  type="button"
-                  onClick={handleOpenNewDiagram}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-200 text-xs font-medium hover:bg-indigo-100 dark:hover:bg-indigo-900/70"
-                >
-                  <Shapes className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Add Diagram</span>
-                </button>
-                <div className="flex items-center p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800">
-                  {(['edit', 'split', 'preview'] as EditorViewMode[]).map((mode) => (
-                    <button
-                      key={mode}
-                      type="button"
-                      onClick={() => setViewMode(mode)}
-                      className={`px-2 py-1 text-xs font-medium rounded-md capitalize ${
-                        viewMode === mode
-                          ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-white shadow-sm'
-                          : 'text-slate-600 dark:text-slate-400'
-                      }`}
-                    >
-                      {mode}
-                    </button>
-                  ))}
-                </div>
-              </>
+              <button
+                type="button"
+                onClick={handleOpenNewDiagram}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-200 text-xs font-medium hover:bg-indigo-100 dark:hover:bg-indigo-900/70"
+              >
+                <Shapes className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Add Diagram</span>
+              </button>
             )}
 
             <button
@@ -537,12 +517,12 @@ export const SharedView: React.FC<SharedViewProps> = ({ token, theme, onToggleTh
               )}
             </div>
 
-            <div className="flex-1 flex flex-col md:flex-row min-h-0 overflow-hidden">
-              {isWritable && (viewMode === 'edit' || viewMode === 'split') && (
+            <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
+              {isWritable ? (
                 <SegmentedMarkdownEditor
                   ref={editorRef}
                   content={activeNote.content}
-                  viewMode={viewMode}
+                  theme={theme}
                   editorFontClass="font-note-sans"
                   fontSize={15}
                   onChangeContent={(nextContent) =>
@@ -555,7 +535,7 @@ export const SharedView: React.FC<SharedViewProps> = ({ token, theme, onToggleTh
                   }
                   onUndo={() => {}}
                   onRedo={() => {}}
-                  onContextMenuAt={(e) => e.stopPropagation()}
+                  onContextMenuRich={(e) => e.stopPropagation()}
                   onEditDiagram={(diagram) => {
                     setEditingDiagram(structuredClone(diagram));
                     setEditingDiagramIsExisting(true);
@@ -563,9 +543,7 @@ export const SharedView: React.FC<SharedViewProps> = ({ token, theme, onToggleTh
                   onDeleteDiagram={handleDeleteDiagram}
                   onCopyText={() => {}}
                 />
-              )}
-
-              {(!isWritable || viewMode === 'preview' || viewMode === 'split') && (
+              ) : (
                 <div className="flex-1 min-w-0 h-full overflow-y-auto p-6 2xl:px-10 bg-white dark:bg-slate-950">
                   <div className="mx-auto max-w-4xl">
                     <MarkdownPreview
@@ -588,16 +566,6 @@ export const SharedView: React.FC<SharedViewProps> = ({ token, theme, onToggleTh
                         );
                         if (match) setActiveNoteId(match.id);
                       }}
-                      onClickTag={() => {}}
-                      onEditConceptDiagram={
-                        isWritable
-                          ? (diagram) => {
-                              setEditingDiagram(structuredClone(diagram));
-                              setEditingDiagramIsExisting(true);
-                            }
-                          : undefined
-                      }
-                      onDeleteConceptDiagram={isWritable ? handleDeleteDiagram : undefined}
                     />
                   </div>
                 </div>
@@ -607,8 +575,16 @@ export const SharedView: React.FC<SharedViewProps> = ({ token, theme, onToggleTh
         )}
 
         <footer className="px-4 2xl:px-8 py-1.5 border-t border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-slate-950 flex items-center justify-end shrink-0">
-          <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
-            opennote by calz
+          <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+            opennote — a product family of{' '}
+            <a
+              href="https://openslops.com"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-slate-700 dark:text-slate-200 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors"
+            >
+              openslops.com
+            </a>
           </span>
         </footer>
       </div>

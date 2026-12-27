@@ -30,7 +30,7 @@ import type {
 } from './src/types';
 
 const PORT = Number(process.env.PORT || 10083);
-const APP_VERSION = '0.0.5';
+const APP_VERSION = '0.0.6';
 const isProduction = process.env.NODE_ENV === 'production';
 
 function getAppBaseUrl(req: express.Request): string {
@@ -192,10 +192,15 @@ async function startServer() {
       const profile = (await profileRes.json()) as {
         sub?: string;
         email?: string;
+        email_verified?: boolean;
         name?: string;
       };
       if (!profile.email || !profile.sub) {
         res.redirect('/#authError=google_profile_missing');
+        return;
+      }
+      if (profile.email_verified === false) {
+        res.redirect('/#authError=google_email_unverified');
         return;
       }
 
@@ -226,7 +231,7 @@ async function startServer() {
             email: user.email,
             name: user.name,
             vaultSalt: user.vaultSalt,
-            authProvider: 'google',
+            authProvider: user.authProvider,
             hasPassword: user.hasPassword,
           },
         }),
@@ -237,16 +242,57 @@ async function startServer() {
     }
   });
 
-  // Set account password (used after Google OAuth sign-up so user can also log in with Email + Password)
+  // Set initial account password (only for brand-new Google OAuth sign-ups that do not have a password yet)
   app.post('/api/auth/set-password', requireActiveUser, async (req: AuthenticatedRequest, res) => {
+    const user = store.findUserById(req.userId!);
+    if (!user) {
+      res.status(401).json({ error: 'Account not found' });
+      return;
+    }
+    if (user.hasPassword) {
+      res.status(409).json({
+        error: 'This account already has a password. Enter your existing password to unlock your vault.',
+      });
+      return;
+    }
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
     if (password.length < 6) {
       res.status(400).json({ error: 'Password must be at least 6 characters long' });
       return;
     }
-    store.updateUserPassword(req.userId!, await hashPassword(password));
+    store.updateUserPassword(user.id, await hashPassword(password));
     res.json({ ok: true, hasPassword: true });
   });
+
+  // Verify existing account password before unlocking an existing vault via Google OAuth
+  app.post(
+    '/api/auth/verify-vault-password',
+    requireActiveUser,
+    async (req: AuthenticatedRequest, res) => {
+      const user = store.findUserById(req.userId!);
+      if (!user) {
+        res.status(401).json({ error: 'Account not found' });
+        return;
+      }
+      const password = typeof req.body?.password === 'string' ? req.body.password : '';
+      if (!password) {
+        res.status(400).json({ error: 'Password is required' });
+        return;
+      }
+      if (!user.hasPassword) {
+        res.status(400).json({ error: 'This account does not have a password set yet.' });
+        return;
+      }
+      const matches = await verifyPassword(password, user.passwordHash);
+      if (!matches) {
+        res.status(401).json({
+          error: `Incorrect password for ${user.email}. Enter the original password you created for this email to unlock your existing notes.`,
+        });
+        return;
+      }
+      res.json({ ok: true });
+    },
+  );
 
   // Regular Email Password Reset Link (.env SMTP_USER + SMTP_PASS)
   app.post('/api/auth/forgot-password', async (req, res) => {
@@ -331,8 +377,14 @@ async function startServer() {
       res.status(400).json({ error: 'Valid email and password (min 6 characters) are required' });
       return;
     }
-    if (store.findUserByEmail(email)) {
-      res.status(409).json({ error: 'An account with this email already exists' });
+    const existing = store.findUserByEmail(email);
+    if (existing) {
+      res.status(409).json({
+        error:
+          existing.authProvider === 'google' && !existing.hasPassword
+            ? 'An account with this email already exists via Google Sign-In. Please log in with Google to finish setting your password and access your notes.'
+            : 'An account with this email already exists. Please log in instead to access your existing notes.',
+      });
       return;
     }
     const passwordHash = await hashPassword(password);
@@ -344,6 +396,7 @@ async function startServer() {
       passwordHash,
       vaultSalt: salt,
       authProvider: 'password',
+      hasPassword: true,
     });
     const token = signSessionToken(user.id, user.email);
     res.status(201).json({
@@ -354,6 +407,7 @@ async function startServer() {
         name: user.name,
         vaultSalt: user.vaultSalt,
         authProvider: user.authProvider,
+        hasPassword: user.hasPassword,
       },
     });
   });
@@ -365,7 +419,18 @@ async function startServer() {
       return;
     }
     const user = store.findUserByEmail(email);
-    if (!user || !(await verifyPassword(password, user.passwordHash))) {
+    if (!user) {
+      res.status(401).json({ error: 'Invalid email or password' });
+      return;
+    }
+    if (!user.hasPassword) {
+      res.status(401).json({
+        error:
+          'This email was registered with Google Sign-In and does not have a password yet. Log in with Google first to set your password.',
+      });
+      return;
+    }
+    if (!(await verifyPassword(password, user.passwordHash))) {
       res.status(401).json({ error: 'Invalid email or password' });
       return;
     }
@@ -379,6 +444,7 @@ async function startServer() {
         name: user.name,
         vaultSalt: user.vaultSalt,
         authProvider: user.authProvider,
+        hasPassword: user.hasPassword,
       },
     });
   });
@@ -393,6 +459,7 @@ async function startServer() {
         name: user.name,
         vaultSalt: user.vaultSalt,
         authProvider: user.authProvider,
+        hasPassword: user.hasPassword,
       },
     });
   });

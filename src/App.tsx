@@ -8,13 +8,15 @@ import {
   ArrowUpCircle,
   Bold,
   CheckSquare,
+  ChevronDown,
   ClipboardPaste,
   Cloud,
   CloudOff,
   Code,
+  Code2,
   Copy,
   Edit3,
-  FolderArchive,
+  FolderInput,
   Heading1,
   Heading2,
   Highlighter,
@@ -24,17 +26,23 @@ import {
   LogOut,
   Menu,
   Moon,
+  MoreHorizontal,
   Orbit,
   Palette,
+  PanelLeftClose,
+  PanelLeftOpen,
   Plug,
+  Plus,
   Printer,
   Redo2,
   RefreshCw,
+  Settings,
   Shapes,
   Share2,
   Sun,
   Table,
   Trash2,
+  Type,
   Underline,
   Undo2,
   X,
@@ -43,17 +51,20 @@ import { AdminDashboard } from './components/AdminDashboard';
 import { AuthGate } from './components/AuthGate';
 import { ConceptCanvas } from './components/ConceptCanvas';
 import { ContextMenu, type ContextMenuItem } from './components/ContextMenu';
-import { IconColorPicker } from './components/IconColorPicker';
 import {
-  ImportExportModal,
-  type ImportExportInitialState,
-} from './components/ImportExportModal';
-import { MarkdownPreview } from './components/MarkdownPreview';
+  DropdownDivider,
+  DropdownItem,
+  DropdownMenu,
+  DropdownSectionLabel,
+} from './components/DropdownMenu';
+import { IconColorPicker } from './components/IconColorPicker';
 import { McpModal } from './components/McpModal';
 import { NodeGraphView } from './components/NodeGraphView';
 import { OpenNoteLogo } from './components/OpenNoteLogo';
 import {
+  EMPTY_RICH_FORMAT_STATE,
   SegmentedMarkdownEditor,
+  type RichFormatState,
   type SegmentedMarkdownEditorHandle,
 } from './components/SegmentedMarkdownEditor';
 import { SharedView } from './components/SharedView';
@@ -82,6 +93,7 @@ import {
   makeVaultScopeKey,
   normalizeServerUrl,
 } from './utils/apiClient';
+import { DEFAULT_NEW_CODE_BLOCK } from './utils/codeBlock';
 import {
   deriveVaultKey,
   decryptPayload,
@@ -140,10 +152,6 @@ import {
   checkForAppUpdate,
   type UpdateCheckResult,
 } from './utils/updater';
-import {
-  materializeImportedItems,
-  type ParsedImportBundle,
-} from './utils/transfer';
 import {
   FOLDER_COLORS,
   buildFolderTree,
@@ -331,19 +339,26 @@ export default function App() {
   const [activeNoteId, setActiveNoteId] = useState<string | null>(null);
   const [workspaceView, setWorkspaceView] = useState<'notes' | 'graph'>('notes');
   const [searchQuery, setSearchQuery] = useState('');
-  const [activeTag, setActiveTag] = useState<string | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [desktopSidebarOpen, setDesktopSidebarOpen] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem('opennote_sidebar_open_v1');
+      return saved === null ? true : saved !== '0';
+    } catch {
+      return true;
+    }
+  });
   const [mcpModalOpen, setMcpModalOpen] = useState(false);
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
-  const [importExportState, setImportExportState] = useState<ImportExportInitialState | null>(null);
   const [shareTarget, setShareTarget] = useState<{ type: 'note' | 'folder'; id: string } | null>(null);
   const [userShares, setUserShares] = useState<ShareLinkInfo[]>([]);
   const [editingDiagram, setEditingDiagram] = useState<ConceptDiagram | null>(null);
   const [editingDiagramIsExisting, setEditingDiagramIsExisting] = useState(false);
   const [noteColorPickerOpen, setNoteColorPickerOpen] = useState(false);
-  const [newTagInput, setNewTagInput] = useState('');
+  const noteColorPickerRef = useRef<HTMLDivElement | null>(null);
+  const [openMenu, setOpenMenu] = useState<'app' | 'insert' | 'note' | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
   const [contextMenu, setContextMenu] = useState<{
@@ -357,6 +372,7 @@ export default function App() {
     canUndo: false,
     canRedo: false,
   });
+  const [formatState, setFormatState] = useState<RichFormatState>(EMPTY_RICH_FORMAT_STATE);
   const historyMapRef = useRef<Map<string, NoteHistoryStack>>(new Map());
 
   // Live synchronous refs eliminate race conditions when typing while background sync runs
@@ -378,6 +394,20 @@ export default function App() {
   const editorRef = useRef<SegmentedMarkdownEditorHandle | null>(null);
   const pendingInsertOffsetRef = useRef<number | undefined>(undefined);
   const saveTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!noteColorPickerOpen) return;
+    const handleOutsideClick = (e: MouseEvent) => {
+      if (
+        noteColorPickerRef.current &&
+        !noteColorPickerRef.current.contains(e.target as Node)
+      ) {
+        setNoteColorPickerOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, [noteColorPickerOpen]);
 
   const showNotice = useCallback((msg: string) => {
     setStatusNotice(msg);
@@ -413,7 +443,7 @@ export default function App() {
     };
   }, [isAdminRoute, publicShareToken]);
 
-  // Sync dark mode class and theme-color meta tag
+  // Sync dark mode class, theme-color meta tag, and browser tab icon
   useEffect(() => {
     const root = document.documentElement;
     if (settings.theme === 'dark') {
@@ -425,8 +455,35 @@ export default function App() {
     if (metaTheme) {
       metaTheme.setAttribute('content', settings.theme === 'dark' ? '#0B132B' : '#F3F4F4');
     }
+    const tabIcon = document.getElementById('opennote-favicon');
+    if (tabIcon) {
+      tabIcon.setAttribute(
+        'href',
+        settings.theme === 'dark' ? '/favicon-dark.png' : '/favicon-light.png',
+      );
+    }
     saveEditorSettings(settings);
   }, [settings]);
+
+  // Persist desktop sidebar open/close state and support Ctrl+\ / Cmd+\ shortcut
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('opennote_sidebar_open_v1', desktopSidebarOpen ? '1' : '0');
+    } catch {
+      // ignore
+    }
+  }, [desktopSidebarOpen]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === '\\') {
+        e.preventDefault();
+        setDesktopSidebarOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   // Persist active note selection across browser refreshes
   useEffect(() => {
@@ -465,17 +522,38 @@ export default function App() {
       );
       if (savedPassphrase && savedPassphrase.length >= 6) {
         const resolvedServerUrl = getSavedServerUrl();
-        deriveVaultKey(savedPassphrase, session.user.vaultSalt)
-          .then((vaultKey) => {
-            const ctx: VaultContextState = {
-              mode: 'server',
-              serverUrl: resolvedServerUrl,
-              session,
-              vaultKey,
-              scopeKey: makeVaultScopeKey(session.user.id, resolvedServerUrl),
-            };
-            void persistActiveSession(ctx);
-            setVaultCtx(ctx);
+        const verifyPromise =
+          session.user.hasPassword === false
+            ? Promise.resolve(false)
+            : fetch(buildApiUrl('/api/auth/verify-vault-password', resolvedServerUrl), {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  Authorization: `Bearer ${session.token}`,
+                },
+                body: JSON.stringify({ password: savedPassphrase }),
+              })
+                .then((r) => r.ok)
+                .catch(() => false);
+
+        verifyPromise
+          .then((ok) => {
+            if (!ok) {
+              window.localStorage.removeItem(`opennote_passphrase_${session.user.id}`);
+              setPendingGoogleSession(session);
+              return;
+            }
+            return deriveVaultKey(savedPassphrase, session.user.vaultSalt).then((vaultKey) => {
+              const ctx: VaultContextState = {
+                mode: 'server',
+                serverUrl: resolvedServerUrl,
+                session,
+                vaultKey,
+                scopeKey: makeVaultScopeKey(session.user.id, resolvedServerUrl),
+              };
+              void persistActiveSession(ctx);
+              setVaultCtx(ctx);
+            });
           })
           .catch(() => setPendingGoogleSession(session));
       } else {
@@ -767,12 +845,13 @@ export default function App() {
         const data = (await res.json()) as SyncV2Response;
 
         const decryptedNotes: NoteItem[] = [];
+        let undecryptableRemoteCount = 0;
         for (const env of data.notes ?? []) {
           try {
             const item = await decryptPayload<NoteItem>(vaultCtx.vaultKey!, env.iv, env.ciphertext);
             decryptedNotes.push({ ...item, version: Math.max(item.version, env.version) });
           } catch {
-            // Skip envelopes encrypted with a different key
+            undecryptableRemoteCount += 1;
           }
         }
 
@@ -782,8 +861,29 @@ export default function App() {
             const item = await decryptPayload<FolderItem>(vaultCtx.vaultKey!, env.iv, env.ciphertext);
             decryptedFolders.push({ ...item, version: Math.max(item.version, env.version) });
           } catch {
-            // Skip
+            undecryptableRemoteCount += 1;
           }
+        }
+
+        // Guard against wrong vault key: never seed or mix a second set of notes into an existing vault
+        if (
+          undecryptableRemoteCount > 0 &&
+          decryptedNotes.length === 0 &&
+          decryptedFolders.length === 0 &&
+          notesRef.current.length === 0 &&
+          foldersRef.current.length === 0
+        ) {
+          try {
+            window.localStorage.removeItem(`opennote_passphrase_${vaultCtx.session.user.id}`);
+          } catch {
+            // ignore
+          }
+          clearStoredActiveSession();
+          setInitialAuthError(
+            'Could not decrypt your existing notes with that password. Please log in with the original password for this email account.',
+          );
+          setVaultCtx(null);
+          return;
         }
 
         const decryptedConflicts: DecryptedSyncConflict[] = [];
@@ -839,8 +939,16 @@ export default function App() {
         let mergedFolders = reconciled.folders;
         let nextPending = reconciled.pending;
 
-        // Brand-new account with empty local AND empty remote vault -> seed once cleanly
-        if (mergedNotes.length === 0 && mergedFolders.length === 0 && snapshotPending.lastSyncedAt === 0) {
+        // Brand-new account with genuinely empty local AND empty remote vault -> seed once cleanly
+        const remoteHadAnyEnvelopes =
+          (data.notes?.length ?? 0) > 0 || (data.folders?.length ?? 0) > 0;
+        if (
+          mergedNotes.length === 0 &&
+          mergedFolders.length === 0 &&
+          !remoteHadAnyEnvelopes &&
+          undecryptableRemoteCount === 0 &&
+          snapshotPending.lastSyncedAt === 0
+        ) {
           const seed = createSeedWorkspace();
           mergedNotes = seed.notes;
           mergedFolders = seed.folders;
@@ -1662,56 +1770,6 @@ export default function App() {
     }
   };
 
-  const handleImportBundle = (
-    bundle: ParsedImportBundle,
-    targetParentFolderId: string | null,
-  ) => {
-    const materialized = materializeImportedItems(
-      bundle,
-      targetParentFolderId,
-      foldersRef.current,
-    );
-    if (materialized.folders.length === 0 && materialized.notes.length === 0) {
-      return;
-    }
-
-    const nextFolders = [...foldersRef.current, ...materialized.folders];
-    const nextNotes = [...materialized.notes, ...notesRef.current];
-    const nextPending: PendingSyncState = {
-      ...pendingRef.current,
-      dirtyFolderIds: Array.from(
-        new Set([
-          ...pendingRef.current.dirtyFolderIds,
-          ...materialized.folders.map((f) => f.id),
-        ]),
-      ),
-      dirtyNoteIds: Array.from(
-        new Set([
-          ...pendingRef.current.dirtyNoteIds,
-          ...materialized.notes.map((n) => n.id),
-        ]),
-      ),
-    };
-
-    foldersRef.current = nextFolders;
-    notesRef.current = nextNotes;
-    pendingRef.current = nextPending;
-    setFolders(nextFolders);
-    setNotes(nextNotes);
-    setPending(nextPending);
-    if (materialized.notes[0]) {
-      setActiveNoteId(materialized.notes[0].id);
-    }
-    persistLocal(nextNotes, nextFolders, nextPending);
-    showNotice(
-      `Imported ${materialized.folders.length} ${
-        materialized.folders.length === 1 ? 'folder' : 'folders'
-      } and ${materialized.notes.length} ${
-        materialized.notes.length === 1 ? 'note' : 'notes'
-      }.`,
-    );
-  };
-
   const wrapSelection = (before: string, after = '', placeholder = 'text') => {
     if (!activeNote) return;
     const sel = editorRef.current?.getGlobalSelection();
@@ -1926,6 +1984,99 @@ export default function App() {
     }
     printNotes(folder.name, folderNotes);
     showNotice(`Opening print dialog for "${folder.name}" (${folderNotes.length} notes).`);
+  };
+
+  const handleRichContextMenu = (
+    e: React.MouseEvent,
+    selectedText: string,
+  ) => {
+    if (!activeNote) return;
+    e.preventDefault();
+
+    const items: ContextMenuItem[] = [];
+    if (selectedText) {
+      items.push({
+        id: 'copy-selection',
+        label: 'Copy',
+        icon: <Copy className="w-3.5 h-3.5" />,
+        shortcut: 'Ctrl+C',
+        onSelect: () => void handleCopyEditorText(selectedText),
+      });
+    }
+
+    items.push({
+      id: 'paste-rich',
+      label: 'Paste',
+      icon: <ClipboardPaste className="w-3.5 h-3.5" />,
+      shortcut: 'Ctrl+V',
+      onSelect: async () => {
+        try {
+          const clipText = await navigator.clipboard.readText();
+          if (clipText) {
+            editorRef.current?.insertText(clipText);
+          } else {
+            showNotice('Clipboard is empty.');
+          }
+        } catch {
+          showNotice('Press Ctrl+V / Cmd+V to paste.');
+        }
+      },
+    });
+
+    items.push({
+      id: 'fmt-bold',
+      label: formatState.bold ? 'Remove Bold' : 'Bold',
+      icon: <Bold className="w-3.5 h-3.5" />,
+      dividerBefore: true,
+      onSelect: () => editorRef.current?.toggleBold(),
+    });
+    items.push({
+      id: 'fmt-italic',
+      label: formatState.italic ? 'Remove Italic' : 'Italic',
+      icon: <Italic className="w-3.5 h-3.5" />,
+      onSelect: () => editorRef.current?.toggleItalic(),
+    });
+    items.push({
+      id: 'fmt-underline',
+      label: formatState.underline ? 'Remove Underline' : 'Underline',
+      icon: <Underline className="w-3.5 h-3.5" />,
+      onSelect: () => editorRef.current?.toggleUnderline(),
+    });
+    items.push({
+      id: 'fmt-highlight',
+      label: formatState.highlight ? 'Remove Highlight' : 'Highlight',
+      icon: <Highlighter className="w-3.5 h-3.5" />,
+      onSelect: () => editorRef.current?.toggleHighlight(),
+    });
+    items.push({
+      id: 'insert-diagram-ctx',
+      label: 'Insert Concept Diagram',
+      icon: <Shapes className="w-3.5 h-3.5 text-indigo-500" />,
+      dividerBefore: true,
+      onSelect: handleOpenNewDiagram,
+    });
+    items.push({
+      id: 'insert-table-ctx',
+      label: 'Insert Table',
+      icon: <Table className="w-3.5 h-3.5" />,
+      onSelect: () =>
+        editorRef.current?.insertBlockMarkdown(
+          '| Column A | Column B |\n| --- | --- |\n| Value 1 | Value 2 |',
+        ),
+    });
+    items.push({
+      id: 'insert-code-ctx',
+      label: 'Insert Code Block',
+      icon: <Code2 className="w-3.5 h-3.5 text-indigo-500" />,
+      onSelect: () => editorRef.current?.insertBlockMarkdown(DEFAULT_NEW_CODE_BLOCK),
+    });
+
+    setContextMenu({
+      x: e.clientX,
+      y: e.clientY,
+      title: selectedText ? 'Selection Actions' : 'Note Actions',
+      items,
+    });
   };
 
   const handleEditorContextMenu = (
@@ -2388,32 +2539,6 @@ export default function App() {
     }
   };
 
-  const handleAddTag = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!activeNote) return;
-    const clean = newTagInput.trim().replace(/^#/, '').toLowerCase();
-    if (!clean) return;
-    if (!activeNote.tags.includes(clean)) {
-      mutateNote(activeNote.id, (prev) => ({
-        ...prev,
-        tags: [...prev.tags, clean],
-        updatedAt: Date.now(),
-        version: prev.version + 1,
-      }));
-    }
-    setNewTagInput('');
-  };
-
-  const handleRemoveTag = (tagToRemove: string) => {
-    if (!activeNote) return;
-    mutateNote(activeNote.id, (prev) => ({
-      ...prev,
-      tags: prev.tags.filter((t) => t !== tagToRemove),
-      updatedAt: Date.now(),
-      version: prev.version + 1,
-    }));
-  };
-
   if (publicShareToken) {
     return (
       <SharedView
@@ -2508,14 +2633,13 @@ export default function App() {
     <div className="h-screen flex bg-[var(--background)] text-[var(--text)] overflow-hidden">
       <Sidebar
         isOpen={sidebarOpen}
+        desktopOpen={desktopSidebarOpen}
         onCloseMobile={() => setSidebarOpen(false)}
         folders={folders}
         notes={notes}
         activeNoteId={activeNoteId}
         searchQuery={searchQuery}
-        activeTag={activeTag}
         onSearchChange={setSearchQuery}
-        onSelectTag={setActiveTag}
         onSelectNote={(id) => {
           setActiveNoteId(id);
           setWorkspaceView('notes');
@@ -2536,23 +2660,6 @@ export default function App() {
         onPrintFolder={handlePrintFolder}
         onShareFolder={(folderId) => setShareTarget({ type: 'folder', id: folderId })}
         onShareNote={(noteId) => setShareTarget({ type: 'note', id: noteId })}
-        onExportFolder={(folderId) =>
-          setImportExportState({ tab: 'export', scope: 'folder', targetId: folderId })
-        }
-        onExportNote={(noteId) =>
-          setImportExportState({ tab: 'export', scope: 'note', targetId: noteId })
-        }
-        onOpenImportExport={(mode) => {
-          if (mode === 'import') {
-            setImportExportState({ tab: 'import', targetFolderId: activeNote?.folderId ?? null });
-          } else {
-            setImportExportState({
-              tab: 'export',
-              scope: activeNote ? 'note' : 'vault',
-              targetId: activeNote?.id ?? null,
-            });
-          }
-        }}
         onChangeNoteColor={handleChangeNoteColor}
         onChangeNoteIcon={handleChangeNoteIcon}
         onArchiveNote={handleArchiveNote}
@@ -2564,33 +2671,51 @@ export default function App() {
 
       {/* Main Workspace */}
       <div className="flex-1 flex flex-col min-w-0 h-full">
-        {/* Top Bar */}
-        <header className="h-14 px-4 2xl:px-8 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4 bg-white/95 dark:bg-slate-950 shrink-0">
-          <div className="flex items-center gap-3 min-w-0">
+        {/* Top Bar — minimal & distraction-free (v0.0.6 Phase 1) */}
+        <header className="h-12 px-4 2xl:px-8 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4 bg-white/95 dark:bg-slate-950 shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               onClick={() => setSidebarOpen(true)}
               aria-label="Open file navigation sidebar"
-              className="lg:hidden p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+              className="lg:hidden p-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
             >
               <Menu className="w-5 h-5" />
             </button>
 
+            <button
+              type="button"
+              onClick={() => setDesktopSidebarOpen((prev) => !prev)}
+              aria-label={desktopSidebarOpen ? 'Close left sidebar' : 'Open left sidebar'}
+              title={desktopSidebarOpen ? 'Close sidebar (Ctrl+\\)' : 'Open sidebar (Ctrl+\\)'}
+              className="hidden lg:inline-flex p-1.5 rounded-lg text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0"
+            >
+              {desktopSidebarOpen ? (
+                <PanelLeftClose className="w-4 h-4" />
+              ) : (
+                <PanelLeftOpen className="w-4 h-4" />
+              )}
+            </button>
+
             <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 min-w-0 truncate">
-              <OpenNoteLogo theme={settings.theme} className="h-3.5 w-auto shrink-0" />
+              <span className={`${desktopSidebarOpen ? 'lg:hidden' : 'inline-flex'} items-center shrink-0`}>
+                <OpenNoteLogo theme={settings.theme} className="h-4 w-auto" />
+              </span>
               {activeNote?.archived && (
                 <>
-                  <span aria-hidden="true">/</span>
+                  <span className={desktopSidebarOpen ? 'lg:hidden' : ''} aria-hidden="true">/</span>
                   <span className="font-medium text-amber-600 dark:text-amber-400 shrink-0">
                     Archive
                   </span>
                 </>
               )}
-              {breadcrumbs.map((folder) => {
+              {breadcrumbs.map((folder, idx) => {
                 const colorSpec = FOLDER_COLORS[folder.color ?? 'indigo'] ?? FOLDER_COLORS.indigo;
                 return (
                   <React.Fragment key={folder.id}>
-                    <span aria-hidden="true">/</span>
+                    {(idx > 0 || activeNote?.archived || !desktopSidebarOpen) && (
+                      <span aria-hidden="true">/</span>
+                    )}
                     <span className={`truncate max-w-[140px] 2xl:max-w-[200px] font-medium ${colorSpec.iconClass}`}>
                       {folder.name}
                     </span>
@@ -2599,7 +2724,9 @@ export default function App() {
               })}
               {activeNote && (
                 <>
-                  <span aria-hidden="true">/</span>
+                  {(breadcrumbs.length > 0 || activeNote.archived || !desktopSidebarOpen) && (
+                    <span aria-hidden="true">/</span>
+                  )}
                   <span className="font-medium text-slate-900 dark:text-white truncate">
                     {activeNote.title || 'Untitled Note'}
                   </span>
@@ -2608,7 +2735,7 @@ export default function App() {
             </nav>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
               onClick={() => void syncWithServer()}
@@ -2625,7 +2752,7 @@ export default function App() {
                         ? `Offline (${pending.dirtyNoteIds.length + pending.dirtyFolderIds.length} queued) — click to retry`
                         : `Synced (${getSyncUserLabel(vaultCtx.session?.user)}) · ${vaultCtx.serverUrl || 'same-origin'} · ${realtimeState === 'live' ? 'Live push active' : 'Polling'} — click to sync now`
               }
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-2 py-1.5 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
             >
               {syncStatus === 'offline' || vaultCtx.mode === 'offline' ? (
                 <CloudOff className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
@@ -2642,11 +2769,11 @@ export default function App() {
                   )}
                 </span>
               )}
-              <span className="hidden sm:inline max-w-[160px] truncate">
+              <span className="hidden sm:inline max-w-[140px] truncate">
                 {vaultCtx.mode === 'offline'
                   ? isTauriDesktop()
                     ? 'Local SQLite'
-                    : 'Offline Vault'
+                    : 'Offline'
                   : syncStatus === 'saving'
                     ? 'Saving...'
                     : syncStatus === 'syncing'
@@ -2659,31 +2786,6 @@ export default function App() {
               </span>
             </button>
 
-            {activeNote && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => setShareTarget({ type: 'note', id: activeNote.id })}
-                  aria-label="Share note"
-                  title="Share note over HTTPS"
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
-                >
-                  <Share2 className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-                  <span className="hidden sm:inline">Share</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handlePrintActiveNote}
-                  aria-label="Print note"
-                  title="Print note"
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
-                >
-                  <Printer className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
-                  <span className="hidden sm:inline">Print</span>
-                </button>
-              </>
-            )}
-
             <button
               type="button"
               onClick={() =>
@@ -2691,75 +2793,22 @@ export default function App() {
               }
               aria-pressed={workspaceView === 'graph'}
               aria-label="Toggle Node View"
-              title="Toggle Obsidian / Horizon Node View"
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+              title="Toggle Node View"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                 workspaceView === 'graph'
-                  ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
-                  : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  ? 'bg-indigo-50 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 border border-indigo-500/50'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 border border-transparent'
               }`}
             >
               <Orbit
                 className={`w-3.5 h-3.5 ${
                   workspaceView === 'graph'
-                    ? 'text-emerald-600 dark:text-emerald-400'
-                    : 'text-indigo-600 dark:text-indigo-400'
-                }`}
-              />
-              <span>{workspaceView === 'graph' ? 'Back to Notes' : 'Node View'}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() =>
-                setImportExportState({
-                  tab: 'export',
-                  scope: activeNote ? 'note' : 'vault',
-                  targetId: activeNote?.id ?? null,
-                })
-              }
-              aria-label="Import or export notes and folders"
-              title="Import / Export notes & folders"
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
-            >
-              <FolderArchive className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-              <span className="hidden xl:inline">Import / Export</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setMcpModalOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
-            >
-              <Plug className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-              <span>MCP Connect</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setUpdateModalOpen(true)}
-              aria-label="Check for updates"
-              title={
-                updateInfo?.updateAvailable
-                  ? `Update available: v${updateInfo.latestVersion} — click to update`
-                  : `opennote v${updateInfo?.currentVersion ?? APP_VERSION} — check for updates`
-              }
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                updateInfo?.updateAvailable
-                  ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300'
-                  : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
-              }`}
-            >
-              <ArrowUpCircle
-                className={`w-3.5 h-3.5 ${
-                  updateInfo?.updateAvailable
                     ? 'text-indigo-600 dark:text-indigo-400'
                     : 'text-slate-500 dark:text-slate-400'
                 }`}
               />
-              <span className="hidden xl:inline font-mono">
-                {updateInfo?.updateAvailable
-                  ? `Update v${updateInfo.latestVersion}`
-                  : `v${updateInfo?.currentVersion ?? APP_VERSION}`}
+              <span className="hidden sm:inline">
+                {workspaceView === 'graph' ? 'Notes' : 'Node'}
               </span>
             </button>
 
@@ -2771,26 +2820,161 @@ export default function App() {
                   theme: prev.theme === 'dark' ? 'light' : 'dark',
                 }))
               }
-              aria-label={settings.theme === 'dark' ? 'Switch to light mode' : 'Switch to night mode'}
-              title={settings.theme === 'dark' ? 'Light mode' : 'Night mode'}
-              className="p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              aria-label={settings.theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+              title={settings.theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+              className="p-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0"
             >
-              {settings.theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+              {settings.theme === 'dark' ? (
+                <Sun className="w-4 h-4 text-amber-400" />
+              ) : (
+                <Moon className="w-4 h-4" />
+              )}
             </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                clearStoredActiveSession();
-                setUserShares([]);
-                setVaultCtx(null);
-              }}
-              aria-label="Lock vault"
-              title="Lock vault"
-              className="p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+            <DropdownMenu
+              isOpen={openMenu === 'app'}
+              onClose={() => setOpenMenu((prev) => (prev === 'app' ? null : prev))}
+              widthClass="w-64"
+              trigger={
+                <button
+                  type="button"
+                  onClick={() => setOpenMenu((prev) => (prev === 'app' ? null : 'app'))}
+                  aria-label="Open settings and workspace menu"
+                  aria-expanded={openMenu === 'app'}
+                  title={
+                    updateInfo?.updateAvailable
+                      ? `Settings (Update v${updateInfo.latestVersion} available)`
+                      : 'Settings & Menu'
+                  }
+                  className={`relative p-1.5 rounded-lg transition-colors ${
+                    openMenu === 'app'
+                      ? 'bg-slate-200/80 dark:bg-slate-800 text-slate-900 dark:text-white'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <Settings className="w-4 h-4" />
+                  {updateInfo?.updateAvailable && (
+                    <span
+                      className="absolute top-1 right-1 w-2 h-2 rounded-full bg-indigo-500 ring-2 ring-white dark:ring-slate-950"
+                      aria-hidden="true"
+                    />
+                  )}
+                </button>
+              }
             >
-              <LogOut className="w-4 h-4" />
-            </button>
+              <DropdownSectionLabel>Workspace</DropdownSectionLabel>
+              <DropdownItem
+                icon={<Plug className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />}
+                label="MCP Connect"
+                onClick={() => {
+                  setOpenMenu(null);
+                  setMcpModalOpen(true);
+                }}
+              />
+
+              <DropdownDivider />
+              <DropdownSectionLabel>Appearance</DropdownSectionLabel>
+              <DropdownItem
+                icon={
+                  settings.theme === 'dark' ? (
+                    <Sun className="w-3.5 h-3.5 text-amber-400" />
+                  ) : (
+                    <Moon className="w-3.5 h-3.5 text-slate-500" />
+                  )
+                }
+                label={settings.theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+                onClick={() =>
+                  setSettings((prev) => ({
+                    ...prev,
+                    theme: prev.theme === 'dark' ? 'light' : 'dark',
+                  }))
+                }
+              />
+
+              <div className="px-3 py-1.5 space-y-2">
+                <label className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                  <span className="inline-flex items-center gap-2">
+                    <Type className="w-3.5 h-3.5 opacity-80" />
+                    Font
+                  </span>
+                  <select
+                    aria-label="Editor font family"
+                    value={settings.fontFamily}
+                    onChange={(e) =>
+                      setSettings((prev) => ({
+                        ...prev,
+                        fontFamily: e.target.value as EditorFontFamily,
+                      }))
+                    }
+                    className="px-2 py-1 text-[11px] rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-200 max-w-[140px]"
+                  >
+                    <option value="sans">Sans (Jakarta)</option>
+                    <option value="arial">Arial</option>
+                    <option value="serif">Serif (Source)</option>
+                    <option value="mono">Mono (JetBrains)</option>
+                    <option value="khmer_battambang">Khmer Battambang</option>
+                    <option value="khmer_siemreap">Khmer Siemreap</option>
+                    <option value="khmer_muollight">Khmer Muol Light</option>
+                  </select>
+                </label>
+
+                <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                  <span>Size</span>
+                  <div className="flex items-center gap-0.5 p-0.5 rounded-md bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                    {[13, 15, 17, 19].map((sz) => (
+                      <button
+                        key={sz}
+                        type="button"
+                        onClick={() => setSettings((prev) => ({ ...prev, fontSize: sz }))}
+                        className={`px-2 py-0.5 rounded text-[11px] tabular-nums transition-colors ${
+                          settings.fontSize === sz
+                            ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-semibold shadow-sm'
+                            : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                        }`}
+                      >
+                        {sz}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <DropdownDivider />
+              <DropdownSectionLabel>System</DropdownSectionLabel>
+              <DropdownItem
+                icon={
+                  <ArrowUpCircle
+                    className={`w-3.5 h-3.5 ${
+                      updateInfo?.updateAvailable
+                        ? 'text-indigo-600 dark:text-indigo-400'
+                        : 'text-slate-500 dark:text-slate-400'
+                    }`}
+                  />
+                }
+                label={
+                  updateInfo?.updateAvailable
+                    ? `Update Available (v${updateInfo.latestVersion})`
+                    : 'Check for Updates'
+                }
+                hint={`v${updateInfo?.currentVersion ?? APP_VERSION}`}
+                active={Boolean(updateInfo?.updateAvailable)}
+                onClick={() => {
+                  setOpenMenu(null);
+                  setUpdateModalOpen(true);
+                }}
+              />
+              <DropdownItem
+                icon={<LogOut className="w-3.5 h-3.5" />}
+                label="Lock Vault / Sign Out"
+                danger
+                onClick={() => {
+                  setOpenMenu(null);
+                  clearStoredActiveSession();
+                  setUserShares([]);
+                  setVaultCtx(null);
+                }}
+              />
+            </DropdownMenu>
           </div>
         </header>
 
@@ -2835,262 +3019,352 @@ export default function App() {
           </div>
         ) : (
           <div className="flex-1 flex flex-col min-h-0">
-            {/* Formatting, Undo/Redo, Office Tools & View Toolbar */}
-            <div className="px-4 2xl:px-8 py-2 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 bg-slate-50/60 dark:bg-slate-900/50 shrink-0">
-              <div className="flex flex-wrap items-center gap-1">
+            {/* Slim Single-Row Rich Formatting Toolbar */}
+            <div className="px-4 2xl:px-8 py-1.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 bg-slate-50/60 dark:bg-slate-900/50 shrink-0">
+              <div className="flex flex-wrap items-center gap-0.5">
                 <button
                   type="button"
-                  onClick={handleUndo}
-                  disabled={!historyMeta.canUndo}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => editorRef.current?.undo()}
+                  disabled={!formatState.canUndo && !historyMeta.canUndo}
                   aria-label="Undo edit"
                   title="Undo (Ctrl+Z)"
                   className="p-1.5 rounded text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 disabled:opacity-35 disabled:pointer-events-none"
                 >
-                  <Undo2 className="w-4 h-4" />
+                  <Undo2 className="w-3.5 h-3.5" />
                 </button>
                 <button
                   type="button"
-                  onClick={handleRedo}
-                  disabled={!historyMeta.canRedo}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => editorRef.current?.redo()}
+                  disabled={!formatState.canRedo && !historyMeta.canRedo}
                   aria-label="Redo edit"
                   title="Redo (Ctrl+Y)"
                   className="p-1.5 rounded text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 disabled:opacity-35 disabled:pointer-events-none"
                 >
-                  <Redo2 className="w-4 h-4" />
+                  <Redo2 className="w-3.5 h-3.5" />
                 </button>
 
                 <span className="h-4 w-px bg-slate-200 dark:bg-slate-700 mx-1" aria-hidden="true" />
 
                 <button
                   type="button"
-                  onClick={() => wrapSelection('# ', '', 'Heading')}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => editorRef.current?.toggleHeading(1)}
+                  aria-pressed={formatState.h1}
                   aria-label="Heading 1"
                   title="Heading 1"
-                  className="p-1.5 rounded text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800"
+                  className={`p-1.5 rounded transition-colors ${
+                    formatState.h1
+                      ? 'bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-400'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800'
+                  }`}
                 >
-                  <Heading1 className="w-4 h-4" />
+                  <Heading1 className="w-3.5 h-3.5" />
                 </button>
                 <button
                   type="button"
-                  onClick={() => wrapSelection('## ', '', 'Section')}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => editorRef.current?.toggleHeading(2)}
+                  aria-pressed={formatState.h2}
                   aria-label="Heading 2"
                   title="Heading 2"
-                  className="p-1.5 rounded text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800"
+                  className={`p-1.5 rounded transition-colors ${
+                    formatState.h2
+                      ? 'bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-400'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800'
+                  }`}
                 >
-                  <Heading2 className="w-4 h-4" />
+                  <Heading2 className="w-3.5 h-3.5" />
                 </button>
                 <button
                   type="button"
-                  onClick={() => wrapSelection('**', '**', 'bold')}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => editorRef.current?.toggleBold()}
+                  aria-pressed={formatState.bold}
                   aria-label="Bold"
-                  title="Bold"
-                  className="p-1.5 rounded text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800"
+                  title="Bold (Ctrl+B)"
+                  className={`p-1.5 rounded transition-colors ${
+                    formatState.bold
+                      ? 'bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-400'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800'
+                  }`}
                 >
-                  <Bold className="w-4 h-4" />
+                  <Bold className="w-3.5 h-3.5" />
                 </button>
                 <button
                   type="button"
-                  onClick={() => wrapSelection('*', '*', 'italic')}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => editorRef.current?.toggleItalic()}
+                  aria-pressed={formatState.italic}
                   aria-label="Italic"
-                  title="Italic"
-                  className="p-1.5 rounded text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800"
+                  title="Italic (Ctrl+I)"
+                  className={`p-1.5 rounded transition-colors ${
+                    formatState.italic
+                      ? 'bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-400'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800'
+                  }`}
                 >
-                  <Italic className="w-4 h-4" />
+                  <Italic className="w-3.5 h-3.5" />
                 </button>
                 <button
                   type="button"
-                  onClick={() => wrapSelection('<u>', '</u>', 'underlined')}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => editorRef.current?.toggleUnderline()}
+                  aria-pressed={formatState.underline}
                   aria-label="Underline"
-                  title="Underline"
-                  className="p-1.5 rounded text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800"
+                  title="Underline (Ctrl+U)"
+                  className={`p-1.5 rounded transition-colors ${
+                    formatState.underline
+                      ? 'bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-400'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800'
+                  }`}
                 >
-                  <Underline className="w-4 h-4" />
+                  <Underline className="w-3.5 h-3.5" />
                 </button>
                 <button
                   type="button"
-                  onClick={() => wrapSelection('==', '==', 'highlighted')}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => editorRef.current?.toggleHighlight()}
+                  aria-pressed={formatState.highlight}
                   aria-label="Highlight text"
                   title="Highlight text"
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs font-medium bg-amber-100/80 dark:bg-amber-900/40 text-amber-900 dark:text-amber-200 hover:bg-amber-200/80 dark:hover:bg-amber-900/60"
+                  className={`p-1.5 rounded transition-colors ${
+                    formatState.highlight
+                      ? 'bg-amber-200/80 dark:bg-amber-900/60 text-amber-900 dark:text-amber-200'
+                      : 'text-amber-700 dark:text-amber-300 hover:bg-amber-100/80 dark:hover:bg-amber-900/40'
+                  }`}
                 >
                   <Highlighter className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Highlight</span>
                 </button>
                 <button
                   type="button"
-                  onClick={() => wrapSelection('`', '`', 'code')}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => editorRef.current?.toggleCode()}
+                  aria-pressed={formatState.code}
                   aria-label="Inline code"
                   title="Inline code"
-                  className="p-1.5 rounded text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800"
+                  className={`p-1.5 rounded transition-colors ${
+                    formatState.code
+                      ? 'bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-400'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800'
+                  }`}
                 >
-                  <Code className="w-4 h-4" />
+                  <Code className="w-3.5 h-3.5" />
                 </button>
 
                 <span className="h-4 w-px bg-slate-200 dark:bg-slate-700 mx-1" aria-hidden="true" />
 
                 <button
                   type="button"
-                  onClick={() => insertListPrefix('- ', 'List item')}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => editorRef.current?.toggleBulletList()}
+                  aria-pressed={formatState.bulletList}
                   aria-label="Bullet list"
                   title="Bullet list"
-                  className="p-1.5 rounded text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800"
+                  className={`p-1.5 rounded transition-colors ${
+                    formatState.bulletList
+                      ? 'bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-400'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800'
+                  }`}
                 >
-                  <List className="w-4 h-4" />
+                  <List className="w-3.5 h-3.5" />
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    const sel = editorRef.current?.getGlobalSelection();
-                    const prefix = getNextOrderedListPrefix(
-                      activeNote.content,
-                      sel?.start ?? activeNote.content.length,
-                    );
-                    insertListPrefix(prefix, 'List item');
-                  }}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => editorRef.current?.toggleOrderedList()}
+                  aria-pressed={formatState.orderedList}
                   aria-label="Numbered list"
                   title="Numbered list"
-                  className="p-1.5 rounded text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800"
+                  className={`p-1.5 rounded transition-colors ${
+                    formatState.orderedList
+                      ? 'bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-400'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800'
+                  }`}
                 >
-                  <ListOrdered className="w-4 h-4" />
+                  <ListOrdered className="w-3.5 h-3.5" />
                 </button>
                 <button
                   type="button"
-                  onClick={() => insertListPrefix('- [ ] ', 'Task item')}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => editorRef.current?.toggleTaskList()}
+                  aria-pressed={formatState.taskList}
                   aria-label="Insert checklist"
                   title="Checklist"
-                  className="p-1.5 rounded text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800"
+                  className={`p-1.5 rounded transition-colors ${
+                    formatState.taskList
+                      ? 'bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-400'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800'
+                  }`}
                 >
-                  <CheckSquare className="w-4 h-4" />
+                  <CheckSquare className="w-3.5 h-3.5" />
                 </button>
 
                 <span className="h-4 w-px bg-slate-200 dark:bg-slate-700 mx-1" aria-hidden="true" />
 
-                <button
-                  type="button"
-                  onClick={() => handleAlignSelection('left')}
-                  aria-label="Align left"
-                  title="Align left"
-                  className="p-1.5 rounded text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800"
-                >
-                  <AlignLeft className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleAlignSelection('center')}
-                  aria-label="Align center"
-                  title="Align center"
-                  className="p-1.5 rounded text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800"
-                >
-                  <AlignCenter className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleAlignSelection('right')}
-                  aria-label="Align right"
-                  title="Align right"
-                  className="p-1.5 rounded text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800"
-                >
-                  <AlignRight className="w-4 h-4" />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() =>
-                    wrapSelection(
-                      '\n| Column A | Column B |\n| --- | --- |\n| Value 1 | Value 2 |\n',
-                      '',
-                      '',
-                    )
-                  }
-                  aria-label="Insert table"
-                  title="Insert table"
-                  className="p-1.5 rounded text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800"
-                >
-                  <Table className="w-4 h-4" />
-                </button>
-
-                <span className="h-4 w-px bg-slate-200 dark:bg-slate-700 mx-1" aria-hidden="true" />
-
-                <button
-                  type="button"
-                  onClick={handleOpenNewDiagram}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-indigo-50 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-200 hover:bg-indigo-100 dark:hover:bg-indigo-900/70 text-xs font-medium whitespace-nowrap shrink-0"
-                >
-                  <Shapes className="w-3.5 h-3.5" />
-                  Add Concept Diagram
-                </button>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <select
-                  aria-label="Editor font family"
-                  value={settings.fontFamily}
-                  onChange={(e) =>
-                    setSettings((prev) => ({
-                      ...prev,
-                      fontFamily: e.target.value as EditorFontFamily,
-                    }))
-                  }
-                  className="px-2 py-1 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200"
-                >
-                  <option value="sans">Sans (Jakarta)</option>
-                  <option value="arial">Arial</option>
-                  <option value="serif">Serif (Source)</option>
-                  <option value="mono">Mono (JetBrains)</option>
-                  <option value="khmer_battambang">Khmer OS Battambang</option>
-                  <option value="khmer_siemreap">Khmer OS Siemreap</option>
-                  <option value="khmer_muollight">Khmer OS Muol Light</option>
-                </select>
-
-                <select
-                  aria-label="Editor font size"
-                  value={settings.fontSize}
-                  onChange={(e) =>
-                    setSettings((prev) => ({
-                      ...prev,
-                      fontSize: Number(e.target.value),
-                    }))
-                  }
-                  className="px-2 py-1 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 tabular-nums"
-                >
-                  <option value={13}>13px</option>
-                  <option value={15}>15px</option>
-                  <option value={17}>17px</option>
-                  <option value={19}>19px</option>
-                </select>
-
-                <div className="flex items-center p-0.5 rounded-lg bg-slate-200/70 dark:bg-slate-800">
-                  {(['edit', 'split', 'preview'] as EditorViewMode[]).map((mode) => (
+                <DropdownMenu
+                  isOpen={openMenu === 'insert'}
+                  onClose={() => setOpenMenu((prev) => (prev === 'insert' ? null : prev))}
+                  align="left"
+                  widthClass="w-52"
+                  trigger={
                     <button
-                      key={mode}
                       type="button"
-                      onClick={() => setSettings((prev) => ({ ...prev, viewMode: mode }))}
-                      className={`px-2.5 py-1 text-xs font-medium rounded-md capitalize transition-colors whitespace-nowrap ${
-                        settings.viewMode === mode
-                          ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-white shadow-sm'
-                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                      onClick={() => setOpenMenu((prev) => (prev === 'insert' ? null : 'insert'))}
+                      aria-expanded={openMenu === 'insert'}
+                      aria-label="Insert block or align text"
+                      className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                        openMenu === 'insert'
+                          ? 'bg-slate-200/80 dark:bg-slate-800 text-slate-900 dark:text-white'
+                          : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800'
                       }`}
                     >
-                      {mode}
+                      <Plus className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                      <span>Insert</span>
+                      <ChevronDown className="w-3 h-3 opacity-70" />
                     </button>
-                  ))}
-                </div>
+                  }
+                >
+                  <DropdownSectionLabel>Blocks</DropdownSectionLabel>
+                  <DropdownItem
+                    icon={<Shapes className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />}
+                    label="Concept Diagram"
+                    onClick={() => {
+                      setOpenMenu(null);
+                      handleOpenNewDiagram();
+                    }}
+                  />
+                  <DropdownItem
+                    icon={<Table className="w-3.5 h-3.5" />}
+                    label="Table"
+                    onClick={() => {
+                      setOpenMenu(null);
+                      editorRef.current?.insertBlockMarkdown(
+                        '| Column A | Column B |\n| --- | --- |\n| Value 1 | Value 2 |',
+                      );
+                    }}
+                  />
+                  <DropdownItem
+                    icon={<Code2 className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />}
+                    label="Code Block"
+                    onClick={() => {
+                      setOpenMenu(null);
+                      editorRef.current?.insertBlockMarkdown(DEFAULT_NEW_CODE_BLOCK);
+                    }}
+                  />
+                  <DropdownDivider />
+                  <DropdownSectionLabel>Alignment</DropdownSectionLabel>
+                  <div className="flex items-center gap-1 px-2.5 pb-1">
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => {
+                        editorRef.current?.setTextAlign('left');
+                        setOpenMenu(null);
+                      }}
+                      aria-label="Align left"
+                      title="Align left"
+                      className={`flex-1 inline-flex items-center justify-center py-1.5 rounded-md transition-colors ${
+                        formatState.align === 'left'
+                          ? 'bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-400'
+                          : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      <AlignLeft className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => {
+                        editorRef.current?.setTextAlign('center');
+                        setOpenMenu(null);
+                      }}
+                      aria-label="Align center"
+                      title="Align center"
+                      className={`flex-1 inline-flex items-center justify-center py-1.5 rounded-md transition-colors ${
+                        formatState.align === 'center'
+                          ? 'bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-400'
+                          : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      <AlignCenter className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => {
+                        editorRef.current?.setTextAlign('right');
+                        setOpenMenu(null);
+                      }}
+                      aria-label="Align right"
+                      title="Align right"
+                      className={`flex-1 inline-flex items-center justify-center py-1.5 rounded-md transition-colors ${
+                        formatState.align === 'right'
+                          ? 'bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-400'
+                          : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      <AlignRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </DropdownMenu>
               </div>
+
+              {statusNotice && (
+                <span className="text-xs font-medium text-indigo-600 dark:text-indigo-400 truncate">
+                  {statusNotice}
+                </span>
+              )}
             </div>
 
-            {/* Note Title, File Color, Folder Assignment & Tags Header */}
-            <div className="px-6 2xl:px-8 py-3 border-b border-slate-200 dark:border-slate-800 space-y-2.5 bg-white dark:bg-slate-950 shrink-0">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5 flex-1 min-w-[200px]">
-                  <VaultIcon
-                    icon={activeNote.icon}
-                    kind="note"
-                    className={`w-5 h-5 shrink-0 ${
-                      activeNote.color
-                        ? FOLDER_COLORS[activeNote.color]?.iconClass
-                        : 'text-slate-400 dark:text-slate-500'
-                    }`}
-                  />
+            {/* Clean Note Title Header & Actions Dropdown */}
+            <div className="px-6 2xl:px-8 py-3 border-b border-slate-200 dark:border-slate-800 space-y-2 bg-white dark:bg-slate-950 shrink-0">
+              <div className="flex items-center justify-between gap-3">
+                <div
+                  ref={noteColorPickerRef}
+                  className="flex items-center gap-2.5 flex-1 min-w-0 relative"
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpenMenu(null);
+                      setNoteColorPickerOpen((prev) => !prev);
+                    }}
+                    aria-label="Customize active file icon and color"
+                    title="Change icon & color"
+                    className="p-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0"
+                  >
+                    <VaultIcon
+                      icon={activeNote.icon}
+                      kind="note"
+                      className={`w-5 h-5 ${
+                        activeNote.color
+                          ? FOLDER_COLORS[activeNote.color]?.iconClass
+                          : 'text-slate-400 dark:text-slate-500'
+                      }`}
+                    />
+                  </button>
+
+                  {noteColorPickerOpen && (
+                    <div className="absolute left-0 top-full mt-1.5 z-30 w-64">
+                      <IconColorPicker
+                        kind="note"
+                        targetLabel={activeNote.title || 'Untitled Note'}
+                        currentColor={activeNote.color}
+                        currentIcon={activeNote.icon}
+                        allowResetColor
+                        onSelectColor={(colorKey) => {
+                          handleChangeNoteColor(activeNote.id, colorKey);
+                        }}
+                        onSelectIcon={(iconId) => {
+                          handleChangeNoteIcon(activeNote.id, iconId);
+                        }}
+                        onClose={() => setNoteColorPickerOpen(false)}
+                      />
+                    </div>
+                  )}
+
                   <input
                     type="text"
                     aria-label="Note title"
@@ -3108,127 +3382,165 @@ export default function App() {
                       )
                     }
                     placeholder="Untitled Note"
-                    className="flex-1 min-w-[160px] text-xl font-bold tracking-tight bg-transparent text-slate-900 dark:text-white outline-none"
+                    className="flex-1 min-w-0 text-xl font-bold tracking-tight bg-transparent text-slate-900 dark:text-white outline-none"
                   />
                 </div>
 
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-slate-500 dark:text-slate-400">
-                  <div className="relative">
-                    <button
-                      type="button"
-                      onClick={() => setNoteColorPickerOpen((prev) => !prev)}
-                      aria-label="Customize active file icon and color"
-                      className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs"
-                    >
-                      <Palette className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-                      <span>Icon &amp; Color</span>
-                      {activeNote.color && (
-                        <span
-                          className="w-2.5 h-2.5 rounded-full"
-                          style={{ backgroundColor: FOLDER_COLORS[activeNote.color]?.swatch }}
-                        />
-                      )}
-                    </button>
+                <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 shrink-0">
+                  <span className="hidden sm:inline tabular-nums whitespace-nowrap pr-1">
+                    {wordCount} words
+                  </span>
 
-                    {noteColorPickerOpen && (
-                      <div className="absolute right-0 mt-1.5 z-30 w-64">
-                        <IconColorPicker
-                          kind="note"
-                          targetLabel={activeNote.title || 'Untitled Note'}
-                          currentColor={activeNote.color}
-                          currentIcon={activeNote.icon}
-                          allowResetColor
-                          onSelectColor={(colorKey) => {
-                            handleChangeNoteColor(activeNote.id, colorKey);
+                  <button
+                    type="button"
+                    onClick={() => setShareTarget({ type: 'note', id: activeNote.id })}
+                    aria-label="Share note"
+                    title="Share note"
+                    className="p-1.5 rounded-lg text-slate-500 dark:text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                  >
+                    <Share2 className="w-4 h-4" />
+                  </button>
+
+                  <DropdownMenu
+                    isOpen={openMenu === 'note'}
+                    onClose={() => setOpenMenu((prev) => (prev === 'note' ? null : prev))}
+                    widthClass="w-64"
+                    trigger={
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNoteColorPickerOpen(false);
+                          setOpenMenu((prev) => (prev === 'note' ? null : 'note'));
+                        }}
+                        aria-label="Note options"
+                        aria-expanded={openMenu === 'note'}
+                        title="Note options"
+                        className={`p-1.5 rounded-lg transition-colors ${
+                          openMenu === 'note'
+                            ? 'bg-slate-200/80 dark:bg-slate-800 text-slate-900 dark:text-white'
+                            : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        <MoreHorizontal className="w-4 h-4" />
+                      </button>
+                    }
+                  >
+                    <DropdownSectionLabel>Note Settings</DropdownSectionLabel>
+                    <div className="px-3 py-1.5 space-y-2">
+                      <label className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                        <span className="inline-flex items-center gap-2 shrink-0">
+                          <FolderInput className="w-3.5 h-3.5 opacity-80" />
+                          Folder
+                        </span>
+                        <select
+                          aria-label="Move note to folder"
+                          value={activeNote.folderId ?? ''}
+                          onChange={(e) => {
+                            handleMoveNote(activeNote.id, e.target.value || null);
                           }}
-                          onSelectIcon={(iconId) => {
-                            handleChangeNoteIcon(activeNote.id, iconId);
-                            setNoteColorPickerOpen(false);
+                          className="px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-200 text-[11px] max-w-[140px]"
+                        >
+                          <option value="">Root</option>
+                          {getFolderPathOptions(folders).map((opt) => (
+                            <option key={opt.id} value={opt.id}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+
+                      <label className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                        <span className="inline-flex items-center gap-2 shrink-0">
+                          <Plug className="w-3.5 h-3.5 opacity-80" />
+                          MCP
+                        </span>
+                        <select
+                          aria-label="Note MCP permission"
+                          value={
+                            getEffectiveNoteMcpPermission(activeNote) === 'readwrite'
+                              ? getEffectiveNoteAllowDiagrams(activeNote)
+                                ? 'readwrite_diagrams'
+                                : 'readwrite'
+                              : getEffectiveNoteMcpPermission(activeNote)
+                          }
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            if (val === 'none') {
+                              handleSetNotesMcpPermission([activeNote.id], 'none', false);
+                            } else if (val === 'read') {
+                              handleSetNotesMcpPermission([activeNote.id], 'read', false);
+                            } else if (val === 'readwrite') {
+                              handleSetNotesMcpPermission([activeNote.id], 'readwrite', false);
+                            } else if (val === 'readwrite_diagrams') {
+                              handleSetNotesMcpPermission([activeNote.id], 'readwrite', true);
+                            }
                           }}
-                        />
-                      </div>
+                          className="px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-200 text-[11px] max-w-[140px]"
+                        >
+                          <option value="none">Off</option>
+                          <option value="read">Read Only</option>
+                          <option value="readwrite">Read &amp; Write</option>
+                          <option value="readwrite_diagrams">R/W + Diagrams</option>
+                        </select>
+                      </label>
+                    </div>
+
+                    <DropdownDivider />
+                    <DropdownItem
+                      icon={<Palette className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />}
+                      label="Customize Icon & Color"
+                      onClick={() => {
+                        setOpenMenu(null);
+                        setNoteColorPickerOpen(true);
+                      }}
+                    />
+                    <DropdownItem
+                      icon={<Share2 className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />}
+                      label="Share Note"
+                      onClick={() => {
+                        setOpenMenu(null);
+                        setShareTarget({ type: 'note', id: activeNote.id });
+                      }}
+                    />
+                    <DropdownItem
+                      icon={<Printer className="w-3.5 h-3.5" />}
+                      label="Print Note"
+                      onClick={() => {
+                        setOpenMenu(null);
+                        handlePrintActiveNote();
+                      }}
+                    />
+                    {activeNote.folderId && (
+                      <DropdownItem
+                        icon={<Printer className="w-3.5 h-3.5" />}
+                        label="Print Parent Folder"
+                        onClick={() => {
+                          setOpenMenu(null);
+                          handlePrintFolder(activeNote.folderId!);
+                        }}
+                      />
                     )}
-                  </div>
-
-                  <select
-                    aria-label="Move note to folder"
-                    value={activeNote.folderId ?? ''}
-                    onChange={(e) =>
-                      handleMoveNote(activeNote.id, e.target.value || null)
-                    }
-                    className="px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 text-xs max-w-[220px]"
-                  >
-                    <option value="">Folder: Root</option>
-                    {getFolderPathOptions(folders).map((opt) => (
-                      <option key={opt.id} value={opt.id}>
-                        Folder: {opt.label}
-                      </option>
-                    ))}
-                  </select>
-
-                  {activeNote.folderId && (
-                    <button
-                      type="button"
-                      onClick={() => handlePrintFolder(activeNote.folderId!)}
-                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 text-xs text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
-                    >
-                      <Printer className="w-3 h-3" />
-                      Print Folder
-                    </button>
-                  )}
-
-                  <select
-                    aria-label="Note MCP permission"
-                    value={
-                      getEffectiveNoteMcpPermission(activeNote) === 'readwrite'
-                        ? getEffectiveNoteAllowDiagrams(activeNote)
-                          ? 'readwrite_diagrams'
-                          : 'readwrite'
-                        : getEffectiveNoteMcpPermission(activeNote)
-                    }
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      if (val === 'none') {
-                        handleSetNotesMcpPermission([activeNote.id], 'none', false);
-                      } else if (val === 'read') {
-                        handleSetNotesMcpPermission([activeNote.id], 'read', false);
-                      } else if (val === 'readwrite') {
-                        handleSetNotesMcpPermission([activeNote.id], 'readwrite', false);
-                      } else if (val === 'readwrite_diagrams') {
-                        handleSetNotesMcpPermission([activeNote.id], 'readwrite', true);
-                      }
-                    }}
-                    className="px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 text-xs"
-                  >
-                    <option value="none">MCP: Off</option>
-                    <option value="read">MCP: Read Only</option>
-                    <option value="readwrite">MCP: Read & Write</option>
-                    <option value="readwrite_diagrams">MCP: R/W + Diagrams</option>
-                  </select>
-
-                  {activeNote.archived ? (
-                    <button
-                      type="button"
-                      onClick={() => handleUnarchiveNote(activeNote.id)}
-                      aria-label="Restore active note from archive"
-                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/40 text-xs font-medium text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 whitespace-nowrap"
-                    >
-                      <ArchiveRestore className="w-3.5 h-3.5" />
-                      <span>Restore</span>
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => handleArchiveNote(activeNote.id)}
-                      aria-label="Archive active note"
-                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-600 dark:text-slate-300 hover:text-amber-700 dark:hover:text-amber-300 hover:border-amber-300 dark:hover:border-amber-700 whitespace-nowrap"
-                    >
-                      <Archive className="w-3.5 h-3.5" />
-                      <span>Archive</span>
-                    </button>
-                  )}
-
-                  <span className="tabular-nums whitespace-nowrap">{wordCount} words</span>
+                    <DropdownDivider />
+                    {activeNote.archived ? (
+                      <DropdownItem
+                        icon={<ArchiveRestore className="w-3.5 h-3.5 text-emerald-500" />}
+                        label="Restore from Archive"
+                        onClick={() => {
+                          setOpenMenu(null);
+                          handleUnarchiveNote(activeNote.id);
+                        }}
+                      />
+                    ) : (
+                      <DropdownItem
+                        icon={<Archive className="w-3.5 h-3.5 text-amber-500" />}
+                        label="Archive Note"
+                        onClick={() => {
+                          setOpenMenu(null);
+                          handleArchiveNote(activeNote.id);
+                        }}
+                      />
+                    )}
+                  </DropdownMenu>
                 </div>
               </div>
 
@@ -3272,117 +3584,53 @@ export default function App() {
                   </div>
                 </div>
               )}
-
-              {/* Tag Editor */}
-              <div className="flex flex-wrap items-center gap-2 text-xs">
-                <span className="text-slate-400">Tags:</span>
-                {activeNote.tags.map((tag) => (
-                  <span
-                    key={tag}
-                    className="inline-flex items-center gap-1 text-indigo-600 dark:text-indigo-400 font-medium"
-                  >
-                    #{tag}
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveTag(tag)}
-                      aria-label={`Remove tag ${tag}`}
-                      className="text-slate-400 hover:text-rose-600"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  </span>
-                ))}
-                <form onSubmit={handleAddTag} className="inline-flex items-center">
-                  <input
-                    type="text"
-                    aria-label="Add tag"
-                    value={newTagInput}
-                    onChange={(e) => setNewTagInput(e.target.value)}
-                    placeholder="+ add tag"
-                    className="w-24 px-1.5 py-0.5 text-xs bg-transparent border-b border-transparent focus:border-indigo-400 text-slate-700 dark:text-slate-200 outline-none placeholder:text-slate-400"
-                  />
-                </form>
-                {statusNotice && (
-                  <span className="ml-auto text-xs font-medium text-indigo-600 dark:text-indigo-400">
-                    {statusNotice}
-                  </span>
-                )}
-              </div>
             </div>
 
-            {/* Main Split / Edit / Preview Area */}
-            <div className="flex-1 flex flex-col md:flex-row min-h-0 overflow-hidden">
-              {(settings.viewMode === 'edit' || settings.viewMode === 'split') && (
-                <SegmentedMarkdownEditor
-                  ref={editorRef}
-                  content={activeNote.content}
-                  viewMode={settings.viewMode}
-                  editorFontClass={editorFontClass}
-                  fontSize={settings.fontSize}
-                  onChangeContent={(nextContent, cursorStart, cursorEnd) => {
-                    mutateNote(
-                      activeNote.id,
-                      (prev) => ({
-                        ...prev,
-                        content: nextContent,
-                        updatedAt: Date.now(),
-                        version: prev.version + 1,
-                      }),
-                      { recordHistory: true, cursorStart, cursorEnd },
-                    );
-                  }}
-                  onUndo={handleUndo}
-                  onRedo={handleRedo}
-                  onContextMenuAt={handleEditorContextMenu}
-                  onEditDiagram={handleEditDiagram}
-                  onDeleteDiagram={handleDeleteDiagram}
-                  onCopyText={(_txt, notice) => showNotice(notice)}
-                />
-              )}
-
-              {(settings.viewMode === 'preview' || settings.viewMode === 'split') && (
-                <div
-                  onContextMenu={handlePreviewContextMenu}
-                  className="flex-1 min-w-0 h-full overflow-y-auto p-6 2xl:px-10 bg-white dark:bg-slate-950"
-                >
-                  <div
-                    className={`mx-auto ${
-                      settings.viewMode === 'preview' ? 'max-w-4xl' : 'max-w-3xl 2xl:max-w-4xl'
-                    }`}
-                  >
-                    <MarkdownPreview
-                      content={activeNote.content}
-                      fontFamily={settings.fontFamily}
-                      fontSize={settings.fontSize}
-                      theme={settings.theme}
-                      onToggleChecklist={(lineIdx) =>
-                        mutateNote(
-                          activeNote.id,
-                          (prev) => ({
-                            ...prev,
-                            content: toggleChecklistLine(prev.content, lineIdx),
-                            updatedAt: Date.now(),
-                            version: prev.version + 1,
-                          }),
-                          { recordHistory: true, forceDiscrete: true },
-                        )
-                      }
-                      onClickWikilink={handleClickWikilink}
-                      onClickTag={(tag) => setActiveTag(tag)}
-                      onEditConceptDiagram={handleEditDiagram}
-                      onDeleteConceptDiagram={handleDeleteDiagram}
-                      onContextMenuDiagram={handleDiagramContextMenu}
-                    />
-                  </div>
-                </div>
-              )}
+            {/* Unified Single-Pane Rich Note Canvas (WYSIWYG text + live Tables & Diagrams) */}
+            <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
+              <SegmentedMarkdownEditor
+                key={activeNote.id}
+                ref={editorRef}
+                content={activeNote.content}
+                theme={settings.theme}
+                editorFontClass={editorFontClass}
+                fontSize={settings.fontSize}
+                onChangeContent={(nextContent, cursorStart, cursorEnd) => {
+                  mutateNote(
+                    activeNote.id,
+                    (prev) => ({
+                      ...prev,
+                      content: nextContent,
+                      updatedAt: Date.now(),
+                      version: prev.version + 1,
+                    }),
+                    { recordHistory: true, cursorStart, cursorEnd },
+                  );
+                }}
+                onFormatStateChange={setFormatState}
+                onUndo={handleUndo}
+                onRedo={handleRedo}
+                onContextMenuRich={(e, selectedText) => handleRichContextMenu(e, selectedText)}
+                onEditDiagram={handleEditDiagram}
+                onDeleteDiagram={handleDeleteDiagram}
+                onContextMenuDiagram={handleDiagramContextMenu}
+                onCopyText={(_txt, notice) => showNotice(notice)}
+              />
             </div>
           </div>
         )}
 
         <footer className="px-4 2xl:px-8 py-1.5 border-t border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-slate-950 flex items-center justify-end shrink-0">
-          <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
-            opennote by calz
+          <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+            opennote — a product family of{' '}
+            <a
+              href="https://openslops.com"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-slate-700 dark:text-slate-200 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors"
+            >
+              openslops.com
+            </a>
           </span>
         </footer>
       </div>
@@ -3496,17 +3744,6 @@ export default function App() {
           setUserShares((prev) => prev.filter((s) => s.id !== shareId));
         }}
         onClose={() => setShareTarget(null)}
-      />
-
-      <ImportExportModal
-        isOpen={Boolean(importExportState)}
-        initialState={importExportState}
-        folders={folders}
-        notes={notes}
-        activeNoteId={activeNoteId}
-        onImportBundle={handleImportBundle}
-        onExportSuccess={(msg) => showNotice(msg)}
-        onClose={() => setImportExportState(null)}
       />
 
       <UpdateModal

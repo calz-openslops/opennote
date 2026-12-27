@@ -29,9 +29,9 @@
 - **Self-Hosted Central Sync Server** — Single Docker container (`linux/amd64` + `linux/arm64`) on port **`10083`** that syncs notes across devices, serves the optional Web UI, public share links, and `/opennote-admin`.
 - **Reliable Cross-Device Sync (Protocol v2)** — Monotonic `sync_seq` cursor delta sync, real-time Server-Sent Events (SSE) push notifications, in-flight edit preservation, and non-destructive **Conflict Copies** (`Title (Conflict YYYY-MM-DD HH:mm)`) so concurrent offline edits never overwrite each other.
 - **Zero-Knowledge Encryption** — Notes and folders are encrypted client-side with **AES-256-GCM** (PBKDF2 key derivation) before leaving your device.
-- **Rich Note Workspace** — Split/Edit/Preview Markdown editor, nested colored folders, tags, archiving, spellcheck, undo/redo history, printing, `.opennote.json` & `.md` import/export, interactive **Concept Diagrams** (` ```concept `), and **Node Graph View** with wikilinks.
+- **Rich Note Workspace** — Unified WYSIWYG rich Markdown editor, inline interactive **Tables**, programming **Code Blocks** (with language selector, line numbers, and indentation), nested colored folders with custom icons, archiving, undo/redo history, printing, interactive **Concept Diagrams** (` ```concept `), and **Node View** with wikilinks.
 - **Built-In MCP Server (`/api/mcp`)** — Connect AI coding agents with scoped tokens, granular folder/note read or read-write permissions, diagram guards, and reliable ack-based inbox delivery.
-- **In-App Update Checker** — Check GitHub Releases directly from the top-bar version button (`v0.0.5`) and download/launch Windows or Linux updates.
+- **In-App Update Checker** — Check GitHub Releases directly from **Settings → Check for Updates** (`v0.0.6`) and download/launch Windows or Linux updates.
 - **Dark & Light Themes** — Midnight Navy & Teal dark-default palette (`THEME.md`) with matching light/dark wordmark logos.
 
 ---
@@ -76,7 +76,7 @@ Expected response:
 ```json
 {
   "status": "ok",
-  "version": "0.0.5",
+  "version": "0.0.6",
   "phase": 1,
   "syncProtocol": 2,
   "appUrl": "http://localhost:10083"
@@ -132,13 +132,13 @@ sudo dpkg -i opennote_*_amd64.deb
 2. In the **Central Sync Server** field, enter your server URL:
    - LAN: `http://<your-server-ip>:10083`
    - Public HTTPS: `https://notes.yourdomain.com`
-3. Click **Test** to confirm connectivity (`Connected · v0.0.5 · Delta Sync v2`).
+3. Click **Test** to confirm connectivity (`Connected · v0.0.6 · Delta Sync v2`).
 4. Sign up for a new account or log in with your email and password.
 5. Prefer local-only notes? Click **Continue in Offline-First Local Mode** to keep everything in local SQLite on disk with no server required.
 
 #### Updating the Desktop App
 
-The desktop app automatically checks GitHub Releases once in the background on startup. You can also click the **version button** (e.g. `v0.0.5`) in the top toolbar anytime to check for updates, inspect release notes, and download/launch the installer for your OS.
+The desktop app automatically checks GitHub Releases once in the background on startup. You can also open **Settings → Check for Updates** (e.g. `v0.0.6`) anytime to check for updates, inspect release notes, and download/launch the installer for your OS.
 
 ---
 
@@ -146,7 +146,7 @@ The desktop app automatically checks GitHub Releases once in the background on s
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `OPENNOTE_TAG` | `latest` | Docker image tag from GHCR (`latest`, `v0.0.5`, etc.) |
+| `OPENNOTE_TAG` | `latest` | Docker image tag from GHCR (`latest`, `v0.0.6`, etc.) |
 | `EXTERNAL_PORT` | `10083` | Host port mapped to container port `10083` |
 | `APP_URL` | `http://localhost:10083` | LAN or local base URL |
 | `HTTPS_URL` | *(empty)* | Public HTTPS URL when served behind Caddy/Nginx/Traefik |

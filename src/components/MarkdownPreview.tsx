@@ -10,7 +10,7 @@ interface MarkdownPreviewProps {
   theme: ThemeMode;
   onToggleChecklist: (lineIndex: number) => void;
   onClickWikilink: (title: string) => void;
-  onClickTag: (tag: string) => void;
+  onClickTag?: (tag: string) => void;
   onEditConceptDiagram?: (diagram: ConceptDiagram) => void;
   onDeleteConceptDiagram?: (diagramId: string) => void;
   onContextMenuDiagram?: (e: React.MouseEvent, diagram: ConceptDiagram) => void;
@@ -19,11 +19,10 @@ interface MarkdownPreviewProps {
 function renderInline(
   text: string,
   onClickWikilink: (title: string) => void,
-  onClickTag: (tag: string) => void,
 ): React.ReactNode[] {
-  // Tokenize ==highlight==, **bold**, *italic*, ~~strike~~, <u>underline</u>, `code`, [[wikilink]], [label](url), #tag
+  // Tokenize ==highlight==, **bold**, *italic*, ~~strike~~, <u>underline</u>, `code`, [[wikilink]], [label](url)
   const pattern =
-    /(==[^=]+==|\*\*[^*]+\*\*|\*[^*]+\*|~~[^~]+~~|<u>[\s\S]*?<\/u>|`[^`]+`|\[\[[^\]]+\]\]|\[[^\]]+\]\([^)]+\)|(?:^|\s)#[a-zA-Z][a-zA-Z0-9_-]{1,31})/gi;
+    /(==[^=]+==|\*\*[^*]+\*\*|\*[^*]+\*|~~[^~]+~~|<u>[\s\S]*?<\/u>|`[^`]+`|\[\[[^\]]+\]\]|\[[^\]]+\]\([^)]+\))/gi;
 
   const nodes: React.ReactNode[] = [];
   let lastIndex = 0;
@@ -111,21 +110,7 @@ function renderInline(
         nodes.push(token);
       }
     } else {
-      // Inline #tag with optional leading space
-      const leadingSpace = token.startsWith(' ') ? ' ' : '';
-      const tagWord = token.trim();
-      const tagName = tagWord.slice(1).toLowerCase();
-      if (leadingSpace) nodes.push(leadingSpace);
-      nodes.push(
-        <button
-          key={`tg-${keyIdx}`}
-          type="button"
-          onClick={() => onClickTag(tagName)}
-          className="inline text-indigo-600 dark:text-indigo-400 hover:underline font-medium"
-        >
-          {tagWord}
-        </button>,
-      );
+      nodes.push(token);
     }
 
     lastIndex = pattern.lastIndex;
@@ -144,7 +129,6 @@ export const MarkdownPreview: React.FC<MarkdownPreviewProps> = ({
   theme,
   onToggleChecklist,
   onClickWikilink,
-  onClickTag,
   onEditConceptDiagram,
   onDeleteConceptDiagram,
   onContextMenuDiagram,
@@ -173,7 +157,7 @@ export const MarkdownPreview: React.FC<MarkdownPreviewProps> = ({
                     : 'text-[1em] font-semibold text-slate-700 dark:text-slate-200';
             return (
               <div key={index} className={sizeClass}>
-                {renderInline(block.text, onClickWikilink, onClickTag)}
+                {renderInline(block.text, onClickWikilink)}
               </div>
             );
           }
@@ -184,7 +168,7 @@ export const MarkdownPreview: React.FC<MarkdownPreviewProps> = ({
                 key={index}
                 className="leading-[1.7] text-slate-700 dark:text-slate-300 whitespace-pre-line"
               >
-                {renderInline(block.text, onClickWikilink, onClickTag)}
+                {renderInline(block.text, onClickWikilink)}
               </p>
             );
 
@@ -195,7 +179,7 @@ export const MarkdownPreview: React.FC<MarkdownPreviewProps> = ({
                 className="px-4 py-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-100/70 dark:bg-slate-800/40 text-slate-700 dark:text-slate-300"
               >
                 {block.lines.map((l, idx) => (
-                  <p key={idx}>{renderInline(l, onClickWikilink, onClickTag)}</p>
+                  <p key={idx}>{renderInline(l, onClickWikilink)}</p>
                 ))}
               </blockquote>
             );
@@ -282,7 +266,7 @@ export const MarkdownPreview: React.FC<MarkdownPreviewProps> = ({
                               : 'min-w-0 flex-1'
                           }
                         >
-                          {renderInline(item.text, onClickWikilink, onClickTag)}
+                          {renderInline(item.text, onClickWikilink)}
                         </span>
                       </li>
                     );
@@ -303,7 +287,7 @@ export const MarkdownPreview: React.FC<MarkdownPreviewProps> = ({
                           {sep}
                         </span>
                         <span className="min-w-0 flex-1 text-slate-700 dark:text-slate-300">
-                          {renderInline(item.text, onClickWikilink, onClickTag)}
+                          {renderInline(item.text, onClickWikilink)}
                         </span>
                       </li>
                     );
@@ -320,7 +304,7 @@ export const MarkdownPreview: React.FC<MarkdownPreviewProps> = ({
                         className="shrink-0 mt-[0.58em] h-1.5 w-1.5 rounded-full bg-slate-500 dark:bg-slate-400"
                       />
                       <span className="min-w-0 flex-1 text-slate-700 dark:text-slate-300">
-                        {renderInline(item.text, onClickWikilink, onClickTag)}
+                        {renderInline(item.text, onClickWikilink)}
                       </span>
                     </li>
                   );
@@ -340,7 +324,7 @@ export const MarkdownPreview: React.FC<MarkdownPreviewProps> = ({
                     <tr>
                       {block.headers.map((header, hIdx) => (
                         <th key={hIdx} className="px-3 py-2 font-semibold text-slate-800 dark:text-slate-100">
-                          {renderInline(header, onClickWikilink, onClickTag)}
+                          {renderInline(header, onClickWikilink)}
                         </th>
                       ))}
                     </tr>
@@ -350,7 +334,7 @@ export const MarkdownPreview: React.FC<MarkdownPreviewProps> = ({
                       <tr key={rIdx} className="hover:bg-slate-50 dark:hover:bg-slate-800/30">
                         {row.map((cell, cIdx) => (
                           <td key={cIdx} className="px-3 py-2 text-slate-700 dark:text-slate-300">
-                            {renderInline(cell, onClickWikilink, onClickTag)}
+                            {renderInline(cell, onClickWikilink)}
                           </td>
                         ))}
                       </tr>

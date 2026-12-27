@@ -308,12 +308,12 @@ export const AuthGate: React.FC<AuthGateProps> = ({
     if (!pendingGoogleSession) return;
     setError(null);
     const needsPassword = pendingGoogleSession.user.hasPassword === false;
-    const passphrase = googlePassphrase.trim();
+    const passphrase = googlePassphrase;
     if (passphrase.length < 6) {
       setError('Password must be at least 6 characters.');
       return;
     }
-    if (needsPassword && passphrase !== googleConfirmPassphrase.trim()) {
+    if (needsPassword && passphrase !== googleConfirmPassphrase) {
       setError('Passwords do not match.');
       return;
     }
@@ -333,6 +333,27 @@ export const AuthGate: React.FC<AuthGateProps> = ({
         const data = await res.json();
         if (!res.ok) {
           throw new Error(data.error || 'Could not save account password');
+        }
+      } else {
+        // Verify entered password against existing account so a wrong password can never
+        // unlock with a mismatched key and split notes inside the same email account.
+        const verifyRes = await fetch(
+          buildApiUrl('/api/auth/verify-vault-password', normalizedServer),
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${pendingGoogleSession.token}`,
+            },
+            body: JSON.stringify({ password: passphrase }),
+          },
+        );
+        const verifyData = await verifyRes.json();
+        if (!verifyRes.ok) {
+          throw new Error(
+            verifyData.error ||
+              'Incorrect password for this existing account. Enter your original password to unlock your notes.',
+          );
         }
       }
 
@@ -397,14 +418,24 @@ export const AuthGate: React.FC<AuthGateProps> = ({
               {needsPassword ? 'Set your account password' : 'Unlock your encrypted vault'}
             </h1>
             <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-              Signed up as{' '}
-              <strong className="text-slate-800 dark:text-slate-200">
-                {pendingGoogleSession.user.email}
-              </strong>
-              .{' '}
-              {needsPassword
-                ? 'Set a password for future logins and local AES-256-GCM vault encryption.'
-                : 'Enter your account password to decrypt and sync your notes across devices.'}
+              {needsPassword ? (
+                <>
+                  Signed up as{' '}
+                  <strong className="text-slate-800 dark:text-slate-200">
+                    {pendingGoogleSession.user.email}
+                  </strong>
+                  . Set a password for future logins and local AES-256-GCM vault encryption.
+                </>
+              ) : (
+                <>
+                  Existing account linked for{' '}
+                  <strong className="text-slate-800 dark:text-slate-200">
+                    {pendingGoogleSession.user.email}
+                  </strong>
+                  . Enter the original password for this account to decrypt and load all of your
+                  existing notes.
+                </>
+              )}
             </p>
           </div>
 
@@ -707,7 +738,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
             </div>
             <div className="flex items-center gap-1.5">
               <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700">
-                v0.0.5
+                v0.0.6
               </span>
               {onToggleTheme && (
                 <button
@@ -1027,8 +1058,16 @@ export const AuthGate: React.FC<AuthGateProps> = ({
               : 'Offline mode stores notes and concept diagrams directly in browser IndexedDB.'}
           </p>
           <footer className="pt-1 text-center">
-            <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
-              opennote by calz
+            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+              opennote — a product family of{' '}
+              <a
+                href="https://openslops.com"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-slate-700 dark:text-slate-200 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors"
+              >
+                openslops.com
+              </a>
             </span>
           </footer>
         </div>

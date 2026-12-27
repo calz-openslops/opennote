@@ -19,6 +19,7 @@ import type {
 export interface StoredUser {
   id: string;
   email: string;
+  canonicalEmail: string;
   name: string;
   passwordHash: string;
   authProvider: 'password' | 'google';
@@ -28,6 +29,33 @@ export interface StoredUser {
   createdAt: number;
   lastLoginAt: number;
   lastActiveAt: number;
+}
+
+/**
+ * Canonicalizes an email address so that casing, surrounding whitespace,
+ * and Gmail dot / googlemail.com variants always resolve to the exact same
+ * single user account across Email+Password and Google OAuth sign-in methods.
+ */
+export function normalizeCanonicalEmail(rawEmail: string): string {
+  const cleaned = (rawEmail ?? '').trim().toLowerCase();
+  const atIdx = cleaned.lastIndexOf('@');
+  if (atIdx <= 0) return cleaned;
+
+  let local = cleaned.slice(0, atIdx);
+  let domain = cleaned.slice(atIdx + 1);
+
+  if (domain === 'googlemail.com') {
+    domain = 'gmail.com';
+  }
+  if (domain === 'gmail.com') {
+    const plusIdx = local.indexOf('+');
+    if (plusIdx >= 0) {
+      local = `${local.slice(0, plusIdx).replace(/\./g, '')}${local.slice(plusIdx)}`;
+    } else {
+      local = local.replace(/\./g, '');
+    }
+  }
+  return `${local}@${domain}`;
 }
 
 export const DEFAULT_MCP_TOKEN_SCOPES: McpTokenScopes = {
@@ -182,6 +210,7 @@ export class VaultStore {
       CREATE TABLE IF NOT EXISTS users (
         id TEXT PRIMARY KEY,
         email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        canonical_email TEXT,
         name TEXT NOT NULL,
         password_hash TEXT NOT NULL,
         auth_provider TEXT NOT NULL DEFAULT 'password',
@@ -315,6 +344,7 @@ export class VaultStore {
     // Safe additive migrations for existing SQLite databases
     const safeAlters = [
       'ALTER TABLE users ADD COLUMN has_password INTEGER NOT NULL DEFAULT 1;',
+      'ALTER TABLE users ADD COLUMN canonical_email TEXT;',
       `ALTER TABLE mcp_tokens ADD COLUMN scopes_json TEXT NOT NULL DEFAULT '{"read":true,"write":true,"diagrams":true}';`,
       'ALTER TABLE mcp_tokens ADD COLUMN token_encrypted TEXT;',
       'ALTER TABLE mcp_tokens ADD COLUMN allowed_folder_ids_json TEXT;',
@@ -346,7 +376,125 @@ export class VaultStore {
         ON encrypted_folders(user_id, sync_seq);
     `);
 
+    this.backfillCanonicalEmailsAndDeduplicate();
     this.backfillLegacySyncSeqs();
+  }
+
+  /**
+   * Ensures every user row has a canonical_email, safely merges any legacy duplicate
+   * accounts that shared the same canonical email (e.g. Gmail dot/case variants or
+   * separate sign-up paths), and enforces DB-level uniqueness on canonical_email
+   * and google_sub so one email can never split into two vaults.
+   */
+  private backfillCanonicalEmailsAndDeduplicate(): void {
+    const allUsers = this.db
+      .prepare(
+        `SELECT u.id, u.email, u.canonical_email, u.google_sub, u.has_password, u.created_at,
+                (SELECT COUNT(*) FROM encrypted_notes n WHERE n.user_id = u.id AND n.deleted = 0) AS note_count,
+                (SELECT COUNT(*) FROM encrypted_folders f WHERE f.user_id = u.id AND f.deleted = 0) AS folder_count
+         FROM users u`,
+      )
+      .all() as Array<{
+      id: string;
+      email: string;
+      canonical_email: string | null;
+      google_sub: string | null;
+      has_password: number;
+      created_at: number;
+      note_count: number;
+      folder_count: number;
+    }>;
+
+    const groups = new Map<string, typeof allUsers>();
+    for (const row of allUsers) {
+      const canonical = normalizeCanonicalEmail(row.email);
+      const list = groups.get(canonical) ?? [];
+      list.push(row);
+      groups.set(canonical, list);
+    }
+
+    const needsWork =
+      allUsers.some((u) => u.canonical_email !== normalizeCanonicalEmail(u.email)) ||
+      Array.from(groups.values()).some((list) => list.length > 1);
+
+    if (needsWork) {
+      this.db.exec('BEGIN IMMEDIATE');
+      try {
+        for (const [canonical, rows] of groups.entries()) {
+          if (rows.length === 1) {
+            const only = rows[0];
+            if (only.canonical_email !== canonical) {
+              this.db
+                .prepare('UPDATE users SET canonical_email = ? WHERE id = ?')
+                .run(canonical, only.id);
+            }
+            continue;
+          }
+
+          // Pick primary account: most live notes -> most live folders -> earliest created_at
+          rows.sort((a, b) => {
+            if (b.note_count !== a.note_count) return b.note_count - a.note_count;
+            if (b.folder_count !== a.folder_count) return b.folder_count - a.folder_count;
+            return a.created_at - b.created_at;
+          });
+
+          const primary = rows[0];
+          const duplicates = rows.slice(1);
+          let primaryGoogleSub = primary.google_sub;
+
+          for (const dup of duplicates) {
+            if (!primaryGoogleSub && dup.google_sub) {
+              primaryGoogleSub = dup.google_sub;
+              // Clear from duplicate first so unique google_sub index never collides
+              this.db.prepare('UPDATE users SET google_sub = NULL WHERE id = ?').run(dup.id);
+              this.db
+                .prepare('UPDATE users SET google_sub = ? WHERE id = ?')
+                .run(primaryGoogleSub, primary.id);
+            }
+
+            // Re-home any non-conflicting records from duplicate onto primary before removing duplicate
+            this.db
+              .prepare('UPDATE OR IGNORE encrypted_notes SET user_id = ? WHERE user_id = ?')
+              .run(primary.id, dup.id);
+            this.db
+              .prepare('UPDATE OR IGNORE encrypted_folders SET user_id = ? WHERE user_id = ?')
+              .run(primary.id, dup.id);
+            this.db
+              .prepare('UPDATE OR IGNORE mcp_tokens SET user_id = ? WHERE user_id = ?')
+              .run(primary.id, dup.id);
+            this.db
+              .prepare('UPDATE OR IGNORE mcp_notes SET user_id = ? WHERE user_id = ?')
+              .run(primary.id, dup.id);
+            this.db
+              .prepare('UPDATE OR IGNORE mcp_folders SET user_id = ? WHERE user_id = ?')
+              .run(primary.id, dup.id);
+            this.db
+              .prepare('UPDATE OR IGNORE mcp_inbox SET user_id = ? WHERE user_id = ?')
+              .run(primary.id, dup.id);
+            this.db
+              .prepare('UPDATE OR IGNORE shared_links SET owner_user_id = ? WHERE owner_user_id = ?')
+              .run(primary.id, dup.id);
+
+            this.db.prepare('DELETE FROM users WHERE id = ?').run(dup.id);
+          }
+
+          this.db
+            .prepare('UPDATE users SET canonical_email = ? WHERE id = ?')
+            .run(canonical, primary.id);
+        }
+        this.db.exec('COMMIT');
+      } catch (err) {
+        this.db.exec('ROLLBACK');
+        throw err;
+      }
+    }
+
+    this.db.exec(`
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_users_canonical_email
+        ON users(canonical_email);
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_sub_unique
+        ON users(google_sub) WHERE google_sub IS NOT NULL;
+    `);
   }
 
   private backfillLegacySyncSeqs(): void {
@@ -407,9 +555,13 @@ export class VaultStore {
 
   private mapUserRow(row: Record<string, unknown> | undefined): StoredUser | undefined {
     if (!row) return undefined;
+    const email = String(row.email);
     return {
       id: String(row.id),
-      email: String(row.email),
+      email,
+      canonicalEmail: row.canonical_email
+        ? String(row.canonical_email)
+        : normalizeCanonicalEmail(email),
       name: String(row.name),
       passwordHash: String(row.password_hash),
       authProvider: row.auth_provider === 'google' ? 'google' : 'password',
@@ -423,9 +575,11 @@ export class VaultStore {
   }
 
   findUserByEmail(email: string): StoredUser | undefined {
+    const lower = email.trim().toLowerCase();
+    const canonical = normalizeCanonicalEmail(email);
     const row = this.db
-      .prepare('SELECT * FROM users WHERE email = ? LIMIT 1')
-      .get(email.trim().toLowerCase()) as Record<string, unknown> | undefined;
+      .prepare('SELECT * FROM users WHERE canonical_email = ? OR email = ? LIMIT 1')
+      .get(canonical, lower) as Record<string, unknown> | undefined;
     return this.mapUserRow(row);
   }
 
@@ -455,6 +609,7 @@ export class VaultStore {
     const now = Date.now();
     const id = `usr_${crypto.randomUUID().slice(0, 12)}`;
     const email = params.email.trim().toLowerCase();
+    const canonicalEmail = normalizeCanonicalEmail(email);
     const name = params.name.trim() || email.split('@')[0];
     const provider = params.authProvider ?? 'password';
     const googleSub = params.googleSub ?? null;
@@ -462,12 +617,13 @@ export class VaultStore {
 
     this.db
       .prepare(
-        `INSERT INTO users (id, email, name, password_hash, auth_provider, google_sub, has_password, vault_salt, created_at, last_login_at, last_active_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO users (id, email, canonical_email, name, password_hash, auth_provider, google_sub, has_password, vault_salt, created_at, last_login_at, last_active_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
         email,
+        canonicalEmail,
         name,
         params.passwordHash,
         provider,
@@ -482,6 +638,7 @@ export class VaultStore {
     return {
       id,
       email,
+      canonicalEmail,
       name,
       passwordHash: params.passwordHash,
       authProvider: provider,
@@ -507,10 +664,15 @@ export class VaultStore {
       .run(Date.now(), userId);
   }
 
-  linkGoogleSub(userId: string, googleSub: string): void {
+  linkGoogleSub(userId: string, googleSub: string): boolean {
+    const existingOwner = this.findUserByGoogleSub(googleSub);
+    if (existingOwner && existingOwner.id !== userId) {
+      return false;
+    }
     this.db
       .prepare('UPDATE users SET google_sub = ? WHERE id = ?')
       .run(googleSub, userId);
+    return true;
   }
 
   updateUserPassword(userId: string, passwordHash: string): void {
@@ -1453,7 +1615,7 @@ export class VaultStore {
     if (!row) return null;
     this.db.prepare('DELETE FROM password_resets WHERE token_hash = ?').run(tokenHash);
     if (row.expires_at < Date.now()) return null;
-    if (row.email.toLowerCase() !== email.trim().toLowerCase()) return null;
+    if (normalizeCanonicalEmail(row.email) !== normalizeCanonicalEmail(email)) return null;
     return row.user_id;
   }
 

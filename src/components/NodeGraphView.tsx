@@ -117,7 +117,6 @@ export const NodeGraphView: React.FC<NodeGraphViewProps> = ({
   const [focusedFolderId, setFocusedFolderId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [includeWikilinks, setIncludeWikilinks] = useState(true);
-  const [includeTagLinks, setIncludeTagLinks] = useState(false);
   const [includeOrphans, setIncludeOrphans] = useState(true);
 
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(activeNoteId);
@@ -159,11 +158,11 @@ export const NodeGraphView: React.FC<NodeGraphViewProps> = ({
         focusedFolderId,
         searchQuery,
         includeWikilinks,
-        includeTagLinks,
+        includeTagLinks: false,
         includeOrphans,
         vaultLabel,
       }),
-    [folders, notes, focusedFolderId, searchQuery, includeWikilinks, includeTagLinks, includeOrphans, vaultLabel],
+    [folders, notes, focusedFolderId, searchQuery, includeWikilinks, includeOrphans, vaultLabel],
   );
 
   const layoutNodes = useMemo(() => {
@@ -371,7 +370,7 @@ export const NodeGraphView: React.FC<NodeGraphViewProps> = ({
             <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="search"
-              aria-label="Filter graph nodes"
+              aria-label="Filter nodes"
               placeholder="Filter nodes..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
@@ -380,7 +379,7 @@ export const NodeGraphView: React.FC<NodeGraphViewProps> = ({
           </div>
 
           <select
-            aria-label="Scope graph to folder"
+            aria-label="Scope Node view to folder"
             value={focusedFolderId ?? ''}
             onChange={(e) => setFocusedFolderId(e.target.value || null)}
             className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200"
@@ -395,7 +394,7 @@ export const NodeGraphView: React.FC<NodeGraphViewProps> = ({
 
           <div
             role="group"
-            aria-label="Graph layout mode"
+            aria-label="Node layout mode"
             className="flex items-center p-0.5 rounded-lg bg-slate-200/80 dark:bg-slate-800 shrink-0"
           >
             <button
@@ -440,19 +439,6 @@ export const NodeGraphView: React.FC<NodeGraphViewProps> = ({
             </button>
             <button
               type="button"
-              aria-pressed={includeTagLinks}
-              onClick={() => setIncludeTagLinks((v) => !v)}
-              className={`inline-flex items-center gap-1 px-2 py-1 text-xs rounded-md border transition-colors whitespace-nowrap ${
-                includeTagLinks
-                  ? 'border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300'
-                  : 'border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
-              }`}
-            >
-              <Hash className="w-3 h-3" />
-              Tags
-            </button>
-            <button
-              type="button"
               aria-pressed={includeOrphans}
               onClick={() => setIncludeOrphans((v) => !v)}
               className={`hidden sm:inline-flex items-center gap-1 px-2 py-1 text-xs rounded-md border transition-colors whitespace-nowrap ${
@@ -475,7 +461,7 @@ export const NodeGraphView: React.FC<NodeGraphViewProps> = ({
             <button
               type="button"
               onClick={() => setZoom((z) => Math.max(0.28, Number((z - 0.14).toFixed(2))))}
-              aria-label="Zoom out graph"
+              aria-label="Zoom out"
               title="Zoom out"
               className="p-1.5 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
             >
@@ -487,7 +473,7 @@ export const NodeGraphView: React.FC<NodeGraphViewProps> = ({
             <button
               type="button"
               onClick={() => setZoom((z) => Math.min(2.6, Number((z + 0.14).toFixed(2))))}
-              aria-label="Zoom in graph"
+              aria-label="Zoom in"
               title="Zoom in"
               className="p-1.5 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
             >
@@ -498,7 +484,7 @@ export const NodeGraphView: React.FC<NodeGraphViewProps> = ({
           <button
             type="button"
             onClick={handleFitView}
-            title="Fit graph in view"
+            title="Fit nodes in view"
             className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
           >
             <Maximize2 className="w-3.5 h-3.5" />
@@ -523,14 +509,35 @@ export const NodeGraphView: React.FC<NodeGraphViewProps> = ({
       {/* Main Canvas + Inspector Split */}
       <div className="flex-1 flex min-h-0 relative overflow-hidden">
         <div className="flex-1 relative min-w-0 h-full overflow-hidden">
+          {/* Minimal ambient background layer: slow-drifting dot field + soft breathing orbs */}
+          <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+            <div className="opennote-node-grid absolute -inset-8" />
+            <div
+              className="opennote-node-orb-a absolute -top-24 -left-24 w-[420px] h-[420px] rounded-full blur-3xl"
+              style={{
+                background: isDark
+                  ? 'radial-gradient(circle, rgba(91,192,190,0.14) 0%, rgba(58,80,107,0.06) 55%, transparent 75%)'
+                  : 'radial-gradient(circle, rgba(91,192,190,0.16) 0%, rgba(58,80,107,0.05) 55%, transparent 75%)',
+              }}
+            />
+            <div
+              className="opennote-node-orb-b absolute -bottom-28 -right-24 w-[460px] h-[460px] rounded-full blur-3xl"
+              style={{
+                background: isDark
+                  ? 'radial-gradient(circle, rgba(58,80,107,0.22) 0%, rgba(91,192,190,0.07) 52%, transparent 75%)'
+                  : 'radial-gradient(circle, rgba(58,80,107,0.11) 0%, rgba(91,192,190,0.07) 52%, transparent 75%)',
+              }}
+            />
+          </div>
+
           <svg
             ref={svgRef}
             onWheel={handleWheel}
             onPointerDown={handleCanvasPointerDown}
             onPointerMove={handlePointerMove}
             onPointerUp={handlePointerUp}
-            className="w-full h-full block cursor-grab active:cursor-grabbing select-none touch-none"
-            aria-label="Interactive vault node graph"
+            className="relative z-10 w-full h-full block cursor-grab active:cursor-grabbing select-none touch-none"
+            aria-label="Interactive vault node view"
           >
             <defs>
               <radialGradient id="gaia-core-glow" cx="50%" cy="50%" r="50%">
@@ -546,7 +553,24 @@ export const NodeGraphView: React.FC<NodeGraphViewProps> = ({
               {/* Horizon Radial Observatory Backdrop: concentric web rings + tapered petals */}
               {layoutMode === 'horizon' && (
                 <g pointerEvents="none">
-                  <circle cx={0} cy={0} r={105} fill="url(#gaia-core-glow)" />
+                  <circle
+                    cx={0}
+                    cy={0}
+                    r={112}
+                    fill="url(#gaia-core-glow)"
+                    className="opennote-node-core-breathe"
+                  />
+
+                  <circle
+                    cx={0}
+                    cy={0}
+                    r={262}
+                    fill="none"
+                    stroke={isDark ? 'rgba(91, 192, 190, 0.16)' : 'rgba(58, 80, 107, 0.13)'}
+                    strokeWidth={1}
+                    strokeDasharray="4 10"
+                    className="opennote-node-orbit-spin"
+                  />
 
                   {[115, 210, 315, 425].map((r) => (
                     <polygon
@@ -1072,19 +1096,6 @@ export const NodeGraphView: React.FC<NodeGraphViewProps> = ({
                       {getVaultIconMeta(selectedNote.icon).label}
                     </span>
                   </div>
-
-                  {selectedNode.tags.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5">
-                      {selectedNode.tags.map((t) => (
-                        <span
-                          key={t}
-                          className="text-indigo-600 dark:text-indigo-400 font-medium"
-                        >
-                          #{t}
-                        </span>
-                      ))}
-                    </div>
-                  )}
 
                   <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 leading-relaxed max-h-36 overflow-y-auto whitespace-pre-line">
                     {selectedNote.content.trim().slice(0, 260) || 'Empty note'}

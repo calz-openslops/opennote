@@ -4,11 +4,9 @@ import {
   ArchiveRestore,
   ChevronDown,
   ChevronRight,
-  Download,
   FilePlus2,
   FolderInput,
   FolderPlus,
-  Hash,
   MoreHorizontal,
   Palette,
   Pencil,
@@ -16,7 +14,6 @@ import {
   Search,
   Share2,
   Trash2,
-  Upload,
   X,
 } from 'lucide-react';
 import type { FolderColor, FolderItem, NoteItem, VaultIconId } from '../types';
@@ -25,7 +22,6 @@ import {
   FOLDER_COLORS,
   buildArchivedTree,
   buildFolderTree,
-  collectVaultTags,
   filterNotes,
   getArchivedNotes,
   getFolderPathOptions,
@@ -37,14 +33,13 @@ import { VaultIcon } from './VaultIcons';
 
 interface SidebarProps {
   isOpen: boolean;
+  desktopOpen?: boolean;
   onCloseMobile: () => void;
   folders: FolderItem[];
   notes: NoteItem[];
   activeNoteId: string | null;
   searchQuery: string;
-  activeTag: string | null;
   onSearchChange: (q: string) => void;
-  onSelectTag: (tag: string | null) => void;
   onSelectNote: (noteId: string) => void;
   onCreateNote: (folderId: string | null) => void;
   onCreateFolder: (
@@ -62,9 +57,6 @@ interface SidebarProps {
   onPrintFolder: (folderId: string) => void;
   onShareFolder: (folderId: string) => void;
   onShareNote: (noteId: string) => void;
-  onExportFolder: (folderId: string) => void;
-  onExportNote: (noteId: string) => void;
-  onOpenImportExport: (mode: 'import' | 'export') => void;
   onChangeNoteColor: (noteId: string, color: FolderColor | undefined) => void;
   onChangeNoteIcon: (noteId: string, icon: VaultIconId) => void;
   onArchiveNote: (noteId: string) => void;
@@ -78,14 +70,13 @@ const FOLDER_COLOR_KEYS = Object.keys(FOLDER_COLORS) as FolderColor[];
 
 export const Sidebar: React.FC<SidebarProps> = ({
   isOpen,
+  desktopOpen = true,
   onCloseMobile,
   folders,
   notes,
   activeNoteId,
   searchQuery,
-  activeTag,
   onSearchChange,
-  onSelectTag,
   onSelectNote,
   onCreateNote,
   onCreateFolder,
@@ -98,9 +89,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onPrintFolder,
   onShareFolder,
   onShareNote,
-  onExportFolder,
-  onExportNote,
-  onOpenImportExport,
   onChangeNoteColor,
   onChangeNoteIcon,
   onArchiveNote,
@@ -138,18 +126,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
     () => new Map(folders.filter((f) => !f.deleted).map((f) => [f.id, f.name])),
     [folders],
   );
-  const allTags = useMemo(() => collectVaultTags(notes), [notes]);
-  const isFiltering = Boolean(searchQuery.trim() || activeTag);
+  const isFiltering = Boolean(searchQuery.trim());
   const filteredNotes = useMemo(
-    () => (isFiltering ? filterNotes(notes, searchQuery, activeTag) : []),
-    [isFiltering, notes, searchQuery, activeTag],
+    () => (isFiltering ? filterNotes(notes, searchQuery, null) : []),
+    [isFiltering, notes, searchQuery],
   );
   const archivedFilteredNotes = useMemo(
     () =>
       searchQuery.trim()
-        ? filterNotes(archivedNotes, searchQuery, activeTag, { includeArchived: true })
+        ? filterNotes(archivedNotes, searchQuery, null, { includeArchived: true })
         : [],
-    [archivedNotes, searchQuery, activeTag],
+    [archivedNotes, searchQuery],
   );
   const archiveCount = archivedTree.roots.length + archivedTree.rootNotes.length;
 
@@ -427,18 +414,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </button>
               <button
                 type="button"
-                aria-label={`Export note '${note.title || 'Untitled Note'}'`}
-                title="Export note"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onExportNote(note.id);
-                }}
-                className="p-1 rounded text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400"
-              >
-                <Download className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
                 aria-label={`Customize icon and color for file '${note.title || 'Untitled Note'}'`}
                 title="File icon & color"
                 onClick={(e) => {
@@ -491,8 +466,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
               }}
               onSelectIcon={(ic) => {
                 onChangeNoteIcon(note.id, ic);
-                setColorPickerNoteId(null);
               }}
+              onClose={() => setColorPickerNoteId(null)}
             />
           </div>
         )}
@@ -688,17 +663,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 type="button"
                 onClick={() => {
                   setMenuFolderId(null);
-                  onExportFolder(branch.folder.id);
-                }}
-                className="flex items-center gap-1.5 px-2 py-1 rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-left"
-              >
-                <Download className="w-3 h-3 shrink-0 text-slate-400" />
-                <span className="truncate">Export</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMenuFolderId(null);
                   onPrintFolder(branch.folder.id);
                 }}
                 className="flex items-center gap-1.5 px-2 py-1 rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-left"
@@ -758,8 +722,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
               }}
               onSelectIcon={(iconId) => {
                 onChangeFolderIcon(branch.folder.id, iconId);
-                setColorPickerFolderId(null);
               }}
+              onClose={() => setColorPickerFolderId(null)}
             />
           </div>
         )}
@@ -857,7 +821,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       <div className="p-3 border-b border-slate-200 dark:border-slate-800 space-y-2.5">
         <div className="flex items-center justify-between gap-2">
           <OpenNoteLogo className="h-[18px] w-auto" />
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-0.5">
             <button
               type="button"
               onClick={() => onCreateNote(null)}
@@ -878,24 +842,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => onOpenImportExport('import')}
-              aria-label="Import folder or notes"
-              title="Import (.opennote.json / .md)"
-              className="p-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors"
-            >
-              <Upload className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => onOpenImportExport('export')}
-              aria-label="Export folder or notes"
-              title="Export notes or folders"
-              className="p-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors"
-            >
-              <Download className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
               onClick={onCloseMobile}
               aria-label="Close sidebar"
               className="lg:hidden p-1.5 rounded-lg text-slate-500 hover:bg-slate-200/70 dark:hover:bg-slate-800"
@@ -909,8 +855,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="search"
-            aria-label="Search notes, tags, and diagrams"
-            placeholder="Search notes, tags, shapes..."
+            aria-label="Search notes and diagrams"
+            placeholder="Search notes and diagrams..."
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
             className="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/40"
@@ -936,17 +882,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <span>
                 {filteredNotes.length + archivedFilteredNotes.length}{' '}
                 {filteredNotes.length + archivedFilteredNotes.length === 1 ? 'match' : 'matches'}
-                {activeTag ? ` for #${activeTag}` : ''}
               </span>
-              {activeTag && (
-                <button
-                  type="button"
-                  onClick={() => onSelectTag(null)}
-                  className="text-indigo-600 dark:text-indigo-400 hover:underline"
-                >
-                  Clear tag
-                </button>
-              )}
             </div>
             {filteredNotes.length === 0 && archivedFilteredNotes.length === 0 ? (
               <div className="px-2 py-6 text-center text-xs text-slate-400">
@@ -1051,54 +987,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </>
         )}
       </div>
-
-      {/* Tags Filter Footer */}
-      {allTags.length > 0 && (
-        <div className="p-3 border-t border-slate-200 dark:border-slate-800 max-h-40 overflow-y-auto">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-              Tags
-            </span>
-            {activeTag && (
-              <button
-                type="button"
-                onClick={() => onSelectTag(null)}
-                className="text-[11px] text-indigo-600 dark:text-indigo-400 hover:underline"
-              >
-                Show all
-              </button>
-            )}
-          </div>
-          <div className="flex flex-wrap gap-1.5">
-            {allTags.map(({ tag, count }) => {
-              const selected = activeTag === tag;
-              return (
-                <button
-                  key={tag}
-                  type="button"
-                  onClick={() => onSelectTag(selected ? null : tag)}
-                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs transition-colors whitespace-nowrap ${
-                    selected
-                      ? 'bg-indigo-600 text-white'
-                      : 'bg-slate-200/70 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-300/70 dark:hover:bg-slate-700'
-                  }`}
-                >
-                  <Hash className="w-3 h-3 opacity-70" />
-                  <span>{tag}</span>
-                  <span className="opacity-65 tabular-nums">{count}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
     </aside>
   );
 
   return (
     <>
-      {/* Desktop persistent sidebar */}
-      <div className="hidden lg:block h-full shrink-0">{content}</div>
+      {/* Desktop collapsible sidebar */}
+      {desktopOpen && <div className="hidden lg:block h-full shrink-0">{content}</div>}
 
       {/* Mobile slide-over drawer */}
       {isOpen && (

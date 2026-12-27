@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useEffect } from 'react';
+import { X } from 'lucide-react';
 import type { FolderColor, VaultIconId } from '../types';
 import { VAULT_ICON_CATALOG, VAULT_ICON_CATEGORIES, getVaultIconMeta } from '../utils/icons';
 import { FOLDER_COLORS } from '../utils/vault';
@@ -12,6 +13,7 @@ interface IconColorPickerProps {
   allowResetColor?: boolean;
   onSelectColor: (color: FolderColor | undefined) => void;
   onSelectIcon: (icon: VaultIconId) => void;
+  onClose?: () => void;
   className?: string;
 }
 
@@ -25,12 +27,25 @@ export const IconColorPicker: React.FC<IconColorPickerProps> = ({
   allowResetColor = false,
   onSelectColor,
   onSelectIcon,
+  onClose,
   className = '',
 }) => {
   const activeMeta = getVaultIconMeta(currentIcon);
   const colorClass = currentColor
     ? FOLDER_COLORS[currentColor]?.iconClass
     : 'text-indigo-600 dark:text-indigo-400';
+
+  useEffect(() => {
+    if (!onClose) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [onClose]);
 
   return (
     <div
@@ -39,6 +54,25 @@ export const IconColorPicker: React.FC<IconColorPickerProps> = ({
       aria-label={`Appearance options for ${targetLabel}`}
       onClick={(e) => e.stopPropagation()}
     >
+      {/* Header with explicit Close button */}
+      <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-100 dark:border-slate-800">
+        <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-200 truncate">
+          {kind === 'folder' ? 'Folder' : 'File'} Color &amp; Icon
+        </span>
+        {onClose && (
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={`Close ${kind} color and icon picker`}
+            title="Close (Esc)"
+            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-[11px] font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0"
+          >
+            <span>Close</span>
+            <X className="w-3.5 h-3.5" />
+          </button>
+        )}
+      </div>
+
       {/* Color Swatches */}
       <div className="space-y-1">
         <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
