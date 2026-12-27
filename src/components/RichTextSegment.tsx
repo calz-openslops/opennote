@@ -43,6 +43,24 @@ export const EMPTY_RICH_FORMAT_STATE: RichFormatState = {
   canRedo: false,
 };
 
+export function areFormatStatesEqual(a: RichFormatState, b: RichFormatState): boolean {
+  return (
+    a.h1 === b.h1 &&
+    a.h2 === b.h2 &&
+    a.bold === b.bold &&
+    a.italic === b.italic &&
+    a.underline === b.underline &&
+    a.highlight === b.highlight &&
+    a.code === b.code &&
+    a.bulletList === b.bulletList &&
+    a.orderedList === b.orderedList &&
+    a.taskList === b.taskList &&
+    a.align === b.align &&
+    a.canUndo === b.canUndo &&
+    a.canRedo === b.canRedo
+  );
+}
+
 export function readEditorFormatState(editor: Editor | null): RichFormatState {
   if (!editor || editor.isDestroyed) return EMPTY_RICH_FORMAT_STATE;
   const align: 'left' | 'center' | 'right' = editor.isActive({ textAlign: 'center' })
@@ -71,24 +89,28 @@ export function readEditorFormatState(editor: Editor | null): RichFormatState {
 interface RichTextSegmentProps {
   segmentKey: string;
   markdown: string;
+  externalSyncRev: number;
   placeholder: string;
   editorFontClass: string;
   fontSize: number;
   minHeightClass: string;
+  stretchHeight?: boolean;
   onRegisterEditor: (key: string, editor: Editor | null) => void;
   onFocusSegment: (key: string, editor: Editor) => void;
   onFormatStateChange: (state: RichFormatState) => void;
-  onChangeMarkdown: (nextMarkdown: string) => void;
+  onChangeMarkdown: (segmentKey: string, nextMarkdown: string) => void;
   onContextMenuSegment?: (e: React.MouseEvent, editor: Editor) => void;
 }
 
-export const RichTextSegment: React.FC<RichTextSegmentProps> = ({
+const RichTextSegmentInner: React.FC<RichTextSegmentProps> = ({
   segmentKey,
   markdown,
+  externalSyncRev,
   placeholder,
   editorFontClass,
   fontSize,
   minHeightClass,
+  stretchHeight = false,
   onRegisterEditor,
   onFocusSegment,
   onFormatStateChange,
@@ -96,20 +118,39 @@ export const RichTextSegment: React.FC<RichTextSegmentProps> = ({
   onContextMenuSegment,
 }) => {
   const lastEmittedRef = useRef<string>(markdown);
+  const lastSyncRevRef = useRef<number>(externalSyncRev);
+  const lastFormatRef = useRef<RichFormatState>(EMPTY_RICH_FORMAT_STATE);
+  const segmentKeyRef = useRef(segmentKey);
+  segmentKeyRef.current = segmentKey;
+
   const onChangeRef = useRef(onChangeMarkdown);
   onChangeRef.current = onChangeMarkdown;
   const onFocusRef = useRef(onFocusSegment);
   onFocusRef.current = onFocusSegment;
   const onFormatRef = useRef(onFormatStateChange);
   onFormatRef.current = onFormatStateChange;
+  const onContextMenuRef = useRef(onContextMenuSegment);
+  onContextMenuRef.current = onContextMenuSegment;
+
+  const emitFormatIfChanged = (ed: Editor) => {
+    const next = readEditorFormatState(ed);
+    if (!areFormatStatesEqual(lastFormatRef.current, next)) {
+      lastFormatRef.current = next;
+      onFormatRef.current(next);
+    }
+  };
 
   const editor = useEditor({
     immediatelyRender: false,
+    parseOptions: {
+      preserveWhitespace: 'full',
+    },
     extensions: [
       StarterKit.configure({
         heading: { levels: [1, 2, 3, 4] },
+        codeBlock: false,
         link: {
-          openOnClick: true,
+          openOnClick: false,
           autolink: true,
           HTMLAttributes: {
             rel: 'noopener noreferrer',
@@ -132,28 +173,26 @@ export const RichTextSegment: React.FC<RichTextSegmentProps> = ({
     content: markdownSegmentToHtml(markdown),
     editorProps: {
       attributes: {
-        class: `opennote-rich-prose outline-none w-full ${minHeightClass} ${editorFontClass}`,
+        class: 'opennote-rich-prose outline-none w-full flex-1',
+        spellcheck: 'false',
       },
     },
     onFocus: ({ editor: ed }) => {
-      onFocusRef.current(segmentKey, ed);
-      onFormatRef.current(readEditorFormatState(ed));
+      onFocusRef.current(segmentKeyRef.current, ed);
+      const next = readEditorFormatState(ed);
+      lastFormatRef.current = next;
+      onFormatRef.current(next);
     },
     onSelectionUpdate: ({ editor: ed }) => {
-      onFormatRef.current(readEditorFormatState(ed));
-    },
-    onTransaction: ({ editor: ed }) => {
-      if (ed.isFocused) {
-        onFormatRef.current(readEditorFormatState(ed));
-      }
+      emitFormatIfChanged(ed);
     },
     onUpdate: ({ editor: ed }) => {
       const nextMd = tiptapJsonToMarkdown(ed.getJSON() as RichJsonNode);
       if (nextMd !== lastEmittedRef.current) {
         lastEmittedRef.current = nextMd;
-        onChangeRef.current(nextMd);
+        onChangeRef.current(segmentKeyRef.current, nextMd);
       }
-      onFormatRef.current(readEditorFormatState(ed));
+      emitFormatIfChanged(ed);
     },
   });
 
@@ -165,40 +204,41 @@ export const RichTextSegment: React.FC<RichTextSegmentProps> = ({
     };
   }, [segmentKey, editor, onRegisterEditor]);
 
-  // Keep font class & minHeight synced when user changes font family or segment layout
+  // Only sync content into TipTap when an EXTERNAL change occurred (Undo/Redo, Sync v2, MCP, block delete/insert),
+  // NEVER on our own local typing — prevents Enter/Space/caret/selection glitches!
   useEffect(() => {
     if (!editor || editor.isDestroyed) return;
-    editor.setOptions({
-      editorProps: {
-        attributes: {
-          class: `opennote-rich-prose outline-none w-full ${minHeightClass} ${editorFontClass}`,
-        },
-      },
-    });
-  }, [editor, editorFontClass, minHeightClass]);
-
-  // Sync external Markdown changes (switching notes, remote Sync v2, MCP updates, etc.)
-  useEffect(() => {
-    if (!editor || editor.isDestroyed) return;
+    if (externalSyncRev === lastSyncRevRef.current) return;
+    lastSyncRevRef.current = externalSyncRev;
     if (markdown === lastEmittedRef.current) return;
     lastEmittedRef.current = markdown;
-    editor.commands.setContent(markdownSegmentToHtml(markdown), { emitUpdate: false });
+    editor.commands.setContent(markdownSegmentToHtml(markdown), {
+      emitUpdate: false,
+      parseOptions: { preserveWhitespace: 'full' },
+    });
     if (editor.isFocused) {
-      onFormatRef.current(readEditorFormatState(editor));
+      emitFormatIfChanged(editor);
     }
-  }, [editor, markdown]);
+  }, [editor, markdown, externalSyncRev]);
 
   return (
     <div
       style={{ fontSize: `${fontSize}px` }}
       onContextMenu={(e) => {
-        if (editor && onContextMenuSegment) {
-          onContextMenuSegment(e, editor);
+        if (editor && onContextMenuRef.current) {
+          onContextMenuRef.current(e, editor);
         }
       }}
-      className="w-full"
+      className={`w-full flex flex-col ${editorFontClass} ${minHeightClass} ${
+        stretchHeight ? 'flex-1' : ''
+      }`}
     >
-      <EditorContent editor={editor} />
+      <EditorContent
+        editor={editor}
+        className={`w-full flex flex-col ${stretchHeight ? 'flex-1' : ''}`}
+      />
     </div>
   );
 };
+
+export const RichTextSegment = React.memo(RichTextSegmentInner);

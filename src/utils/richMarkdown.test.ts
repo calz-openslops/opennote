@@ -98,3 +98,29 @@ test('tiptapJsonToMarkdown serializes rich headings, marks, task lists, nested l
   assert.ok(md.includes('- [x] Done item'));
   assert.ok(md.includes('1. Step one\n2. Step two'));
 });
+
+test('intentional blank lines (multiple Enter presses) and multiple spaces round-trip cleanly', () => {
+  const md = tiptapJsonToMarkdown({
+    type: 'doc',
+    content: [
+      { type: 'paragraph', content: [{ type: 'text', text: 'First   line' }] },
+      { type: 'paragraph' },
+      { type: 'paragraph', content: [{ type: 'text', text: 'After blank line' }] },
+    ],
+  });
+
+  assert.equal(md, 'First   line\n\n<br>\n\nAfter blank line');
+
+  const html = markdownSegmentToHtml(md);
+  assert.equal(html, '<p>First   line</p><p></p><p>After blank line</p>');
+
+  // Normal adjacent paragraphs remain clean standard Markdown with no <br>
+  const normalMd = tiptapJsonToMarkdown({
+    type: 'doc',
+    content: [
+      { type: 'paragraph', content: [{ type: 'text', text: 'Para one' }] },
+      { type: 'paragraph', content: [{ type: 'text', text: 'Para two' }] },
+    ],
+  });
+  assert.equal(normalMd, 'Para one\n\nPara two');
+});

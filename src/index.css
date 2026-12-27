@@ -120,11 +120,46 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Core ProseMirror rules (ensures exact caret, space, and drag-selection alignment on Web, Linux WebKitGTK, and Windows WebView2) */
+.ProseMirror {
+  position: relative;
+  word-wrap: break-word;
+  overflow-wrap: break-word;
+  white-space: pre-wrap;
+  white-space: break-spaces;
+  -webkit-font-variant-ligatures: none;
+  font-variant-ligatures: none;
+  font-feature-settings: "liga" 0;
+  user-select: text;
+  -webkit-user-select: text;
+  caret-color: currentColor;
+  cursor: text;
+}
+
+.ProseMirror-hideselection *::selection {
+  background: transparent;
+}
+
+.ProseMirror-hideselection {
+  caret-color: transparent;
+}
+
+.ProseMirror li {
+  position: relative;
+}
+
+img.ProseMirror-separator {
+  display: inline !important;
+  border: none !important;
+  margin: 0 !important;
+}
+
 /* opennote Unified Rich Text Editor Styles (TipTap / ProseMirror) */
 .opennote-rich-prose {
   color: var(--text);
   line-height: 1.72;
-  word-break: break-word;
+  overflow-wrap: break-word;
+  word-wrap: break-word;
 }
 
 .opennote-rich-prose > * + * {
@@ -134,6 +169,7 @@
 .opennote-rich-prose p {
   margin-top: 0;
   margin-bottom: 0;
+  min-height: 1.72em;
 }
 
 .opennote-rich-prose h1 {
@@ -343,14 +379,23 @@
   color: #5BC0BE;
 }
 
-/* Ghost placeholder inside empty prose segment */
+/* Ghost placeholder inside empty prose segment (absolute positioning prevents WebKit/WebView2 caret jump) */
+.opennote-rich-prose p.is-editor-empty:first-child {
+  position: relative;
+}
+
 .opennote-rich-prose p.is-editor-empty:first-child::before {
   content: attr(data-placeholder);
-  float: left;
-  height: 0;
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
   pointer-events: none;
   color: #8D9FB3;
   opacity: 0.7;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Minimal ambient background animations for Node View */

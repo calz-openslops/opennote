@@ -64,6 +64,7 @@ import { OpenNoteLogo } from './components/OpenNoteLogo';
 import {
   EMPTY_RICH_FORMAT_STATE,
   SegmentedMarkdownEditor,
+  areFormatStatesEqual,
   type RichFormatState,
   type SegmentedMarkdownEditorHandle,
 } from './components/SegmentedMarkdownEditor';
@@ -373,6 +374,9 @@ export default function App() {
     canRedo: false,
   });
   const [formatState, setFormatState] = useState<RichFormatState>(EMPTY_RICH_FORMAT_STATE);
+  const handleFormatStateChange = useCallback((next: RichFormatState) => {
+    setFormatState((prev) => (areFormatStatesEqual(prev, next) ? prev : next));
+  }, []);
   const historyMapRef = useRef<Map<string, NoteHistoryStack>>(new Map());
 
   // Live synchronous refs eliminate race conditions when typing while background sync runs
@@ -3607,7 +3611,7 @@ export default function App() {
                     { recordHistory: true, cursorStart, cursorEnd },
                   );
                 }}
-                onFormatStateChange={setFormatState}
+                onFormatStateChange={handleFormatStateChange}
                 onUndo={handleUndo}
                 onRedo={handleRedo}
                 onContextMenuRich={(e, selectedText) => handleRichContextMenu(e, selectedText)}

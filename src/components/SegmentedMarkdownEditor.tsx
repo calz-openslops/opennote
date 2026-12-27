@@ -33,6 +33,7 @@ import { InlineTableCard } from './InlineTableCard';
 import {
   EMPTY_RICH_FORMAT_STATE,
   RichTextSegment,
+  areFormatStatesEqual,
   readEditorFormatState,
   type RichFormatState,
 } from './RichTextSegment';
@@ -121,6 +122,21 @@ export const SegmentedMarkdownEditor = forwardRef<
     contentRef.current = content;
     const segmentsRef = useRef(segments);
     segmentsRef.current = segments;
+
+    // Distinguish local edits inside this editor from external content updates (Sync v2, MCP, Undo/Redo)
+    const lastLocalContentRef = useRef<string | null>(content);
+    const externalSyncRevRef = useRef(0);
+    if (content !== lastLocalContentRef.current) {
+      lastLocalContentRef.current = content;
+      externalSyncRevRef.current += 1;
+    }
+    const externalSyncRev = externalSyncRevRef.current;
+
+    const pointerDownPosRef = useRef<{ x: number; y: number } | null>(null);
+    const onChangeContentRef = useRef(onChangeContent);
+    onChangeContentRef.current = onChangeContent;
+    const onContextMenuRichRef = useRef(onContextMenuRich);
+    onContextMenuRichRef.current = onContextMenuRich;
 
     const [collapsedDiagramKeys, setCollapsedDiagramKeys] = useState<Set<string>>(
       () => new Set(),
@@ -218,11 +234,12 @@ export const SegmentedMarkdownEditor = forwardRef<
           const cur = contentRef.current;
           const seg = getActiveTextSegment();
           const trimmedBlock = rawBlock.trim();
+          lastLocalContentRef.current = null;
           if (!seg) {
             const next = cur.trim()
               ? `${cur.trimEnd()}\n\n${trimmedBlock}\n\n`
               : `${trimmedBlock}\n\n`;
-            onChangeContent(next, next.length, next.length);
+            onChangeContentRef.current(next, next.length, next.length);
             return;
           }
           const insertAt = seg.displayEnd;
@@ -230,7 +247,7 @@ export const SegmentedMarkdownEditor = forwardRef<
           const after = cur.slice(insertAt).replace(/^\n+/, '');
           const next = [before, trimmedBlock, after].filter(Boolean).join('\n\n');
           const nextPos = before ? before.length + 2 + trimmedBlock.length : trimmedBlock.length;
-          onChangeContent(next, nextPos, nextPos);
+          onChangeContentRef.current(next, nextPos, nextPos);
         },
         undo: () => {
           const ed = getActiveEditor();
@@ -282,15 +299,41 @@ export const SegmentedMarkdownEditor = forwardRef<
       });
     };
 
+    const handleContainerPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+      pointerDownPosRef.current = { x: e.clientX, y: e.clientY };
+    };
+
     const handleContainerClick = (e: React.MouseEvent<HTMLDivElement>) => {
-      if (e.target !== e.currentTarget) return;
-      const textSegs = segments.filter(
+      // Never disturb drag-selections or clicks inside editors/cards/controls
+      const down = pointerDownPosRef.current;
+      pointerDownPosRef.current = null;
+      if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) {
+        return;
+      }
+      const domSel = window.getSelection();
+      if (domSel && !domSel.isCollapsed) {
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        target.closest('.ProseMirror, input, textarea, select, button, a, [data-testid^="editor-"]')
+      ) {
+        return;
+      }
+
+      const textSegs = segmentsRef.current.filter(
         (s): s is EditorTextSegment => s.type === 'text',
       );
       const lastSeg = textSegs[textSegs.length - 1];
       if (!lastSeg) return;
       const ed = editorsMapRef.current.get(lastSeg.key);
-      ed?.commands.focus('end');
+      if (!ed || ed.isDestroyed) return;
+      // Only jump to end if user clicked genuinely below the last editor surface
+      const rect = ed.view.dom.getBoundingClientRect();
+      if (e.clientY >= rect.bottom) {
+        ed.commands.focus('end');
+      }
     };
 
     const handleFormatState = useCallback(
@@ -308,13 +351,44 @@ export const SegmentedMarkdownEditor = forwardRef<
       [onFormatStateChange],
     );
 
+    const handleSegmentMarkdownChange = useCallback(
+      (segmentKey: string, nextSegmentMd: string) => {
+        const liveSeg = segmentsRef.current.find(
+          (s): s is EditorTextSegment => s.type === 'text' && s.key === segmentKey,
+        );
+        if (!liveSeg) return;
+        const result = applyTextSegmentEdit(
+          contentRef.current,
+          liveSeg,
+          nextSegmentMd,
+          nextSegmentMd.length,
+          nextSegmentMd.length,
+        );
+        lastLocalContentRef.current = result.content;
+        onChangeContentRef.current(
+          result.content,
+          result.globalSelStart,
+          result.globalSelEnd,
+        );
+      },
+      [],
+    );
+
+    const handleSegmentContextMenu = useCallback((e: React.MouseEvent, ed: Editor) => {
+      if (!onContextMenuRichRef.current) return;
+      const { from, to } = ed.state.selection;
+      const selectedText =
+        from === to ? '' : ed.state.doc.textBetween(from, to, '\n');
+      onContextMenuRichRef.current(e, selectedText, ed);
+    }, []);
+
     return (
       <div
+        onPointerDown={handleContainerPointerDown}
         onClick={handleContainerClick}
         className="flex-1 flex flex-col min-w-0 min-h-0 overflow-y-auto bg-white dark:bg-slate-950"
       >
         <div
-          onClick={handleContainerClick}
           className="flex-1 flex flex-col w-full mx-auto max-w-4xl p-6 2xl:px-10 gap-1"
         >
           {segments.map((seg, idx) => {
@@ -459,11 +533,13 @@ export const SegmentedMarkdownEditor = forwardRef<
                   key={seg.key}
                   segment={seg}
                   onChangeTable={(nextTable) => {
-                    const nextContent = replaceTableInMarkdown(content, seg, nextTable);
+                    const nextContent = replaceTableInMarkdown(contentRef.current, seg, nextTable);
+                    lastLocalContentRef.current = nextContent;
                     onChangeContent(nextContent, seg.rawStart, seg.rawStart);
                   }}
                   onDeleteTable={() => {
-                    const nextContent = deleteTableInMarkdown(content, seg);
+                    const nextContent = deleteTableInMarkdown(contentRef.current, seg);
+                    lastLocalContentRef.current = null;
                     const nextCursor = Math.min(seg.rawStart, nextContent.length);
                     onChangeContent(nextContent, nextCursor, nextCursor);
                   }}
@@ -484,6 +560,7 @@ export const SegmentedMarkdownEditor = forwardRef<
                       nextLanguage,
                       nextCode,
                     );
+                    lastLocalContentRef.current = nextContent;
                     onChangeContent(nextContent, seg.rawStart, seg.rawStart);
                   }}
                   onDeleteCode={() => {
@@ -491,6 +568,7 @@ export const SegmentedMarkdownEditor = forwardRef<
                       contentRef.current,
                       seg,
                     );
+                    lastLocalContentRef.current = null;
                     const nextCursor = Math.min(seg.rawStart, nextContent.length);
                     onChangeContent(nextContent, nextCursor, nextCursor);
                   }}
@@ -504,7 +582,7 @@ export const SegmentedMarkdownEditor = forwardRef<
             const minHeightClass = isOnlySegment
               ? 'min-h-[380px]'
               : isLastSegment
-                ? 'min-h-[140px]'
+                ? 'min-h-[160px]'
                 : 'min-h-[28px]';
             const placeholder = isOnlySegment
               ? 'Start typing your note...'
@@ -517,34 +595,17 @@ export const SegmentedMarkdownEditor = forwardRef<
                 key={seg.key}
                 segmentKey={seg.key}
                 markdown={seg.text}
+                externalSyncRev={externalSyncRev}
                 placeholder={placeholder}
                 editorFontClass={editorFontClass}
                 fontSize={fontSize}
                 minHeightClass={minHeightClass}
+                stretchHeight={isLastSegment}
                 onRegisterEditor={registerEditor}
                 onFocusSegment={handleFocusSegment}
                 onFormatStateChange={handleFormatState}
-                onChangeMarkdown={(nextSegmentMd) => {
-                  const result = applyTextSegmentEdit(
-                    contentRef.current,
-                    seg,
-                    nextSegmentMd,
-                    nextSegmentMd.length,
-                    nextSegmentMd.length,
-                  );
-                  onChangeContent(
-                    result.content,
-                    result.globalSelStart,
-                    result.globalSelEnd,
-                  );
-                }}
-                onContextMenuSegment={(e, ed) => {
-                  if (!onContextMenuRich) return;
-                  const { from, to } = ed.state.selection;
-                  const selectedText =
-                    from === to ? '' : ed.state.doc.textBetween(from, to, '\n');
-                  onContextMenuRich(e, selectedText, ed);
-                }}
+                onChangeMarkdown={handleSegmentMarkdownChange}
+                onContextMenuSegment={handleSegmentContextMenu}
               />
             );
           })}
@@ -555,4 +616,4 @@ export const SegmentedMarkdownEditor = forwardRef<
 );
 
 SegmentedMarkdownEditor.displayName = 'SegmentedMarkdownEditor';
-export { EMPTY_RICH_FORMAT_STATE, type RichFormatState };
+export { EMPTY_RICH_FORMAT_STATE, areFormatStatesEqual, type RichFormatState };

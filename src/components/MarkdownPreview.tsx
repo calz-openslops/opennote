@@ -163,6 +163,13 @@ export const MarkdownPreview: React.FC<MarkdownPreviewProps> = ({
           }
 
           case 'paragraph':
+            if (/^<br\s*\/?>$/i.test(block.text.trim())) {
+              return (
+                <p key={index} className="leading-[1.7] min-h-[1.7em]" aria-hidden="true">
+                  &nbsp;
+                </p>
+              );
+            }
             return (
               <p
                 key={index}

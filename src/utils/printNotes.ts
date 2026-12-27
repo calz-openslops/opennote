@@ -156,6 +156,9 @@ function renderBlockHtml(block: MarkdownBlock): string {
     case 'heading':
       return `<h${block.level}>${renderInlineHtml(block.text)}</h${block.level}>`;
     case 'paragraph':
+      if (/^<br\s*\/?>$/i.test(block.text.trim())) {
+        return '<p>&nbsp;</p>';
+      }
       return `<p>${renderInlineHtml(block.text).replace(/\n/g, '<br />')}</p>`;
     case 'blockquote':
       return `<blockquote>${block.lines.map((l) => `<p>${renderInlineHtml(l)}</p>`).join('')}</blockquote>`;

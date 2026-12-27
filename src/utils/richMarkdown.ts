@@ -134,6 +134,9 @@ function renderBlockToHtml(block: MarkdownBlock, align?: 'left' | 'center' | 'ri
       return `<h${lvl}${alignAttr(align)}>${inlineMarkdownToHtml(block.text)}</h${lvl}>`;
     }
     case 'paragraph': {
+      if (/^<br\s*\/?>$/i.test(block.text.trim())) {
+        return '<p></p>';
+      }
       const lines = block.text.split('\n').map((l) => inlineMarkdownToHtml(l));
       return `<p${alignAttr(align)}>${lines.join('<br>')}</p>`;
     }
@@ -333,11 +336,20 @@ export function tiptapJsonToMarkdown(doc: RichJsonNode): string {
 
   const serialized: string[] = [];
   for (const block of blocks) {
+    if (block.type === 'paragraph') {
+      const text = serializeInlineNodes(block.content);
+      if (!text) {
+        serialized.push('<br>');
+      } else {
+        serialized.push(wrapAlignmentIfNeeded(text, block.attrs?.textAlign));
+      }
+      continue;
+    }
     const out = serializeBlockNode(block);
     serialized.push(out);
   }
 
-  // Collapse trailing empty paragraphs only if the whole document is blank
-  const joined = serialized.join('\n\n').replace(/\n{3,}/g, '\n\n');
-  return joined.trim() ? joined : '';
+  const hasRealContent = serialized.some((s) => s !== '<br>' && s.trim().length > 0);
+  if (!hasRealContent) return '';
+  return serialized.join('\n\n');
 }
